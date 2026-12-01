@@ -230,6 +230,11 @@ footer ul{columns:3 220px;padding-left:18px;margin:6px 0 0}
 .user span{text-align:right}
 .btn.sair{background:transparent;color:#fff;border-color:#35607e;min-height:38px}
 .dlista{display:grid;gap:10px}
+.linha-nao-pedido td{color:var(--mute);background:color-mix(in srgb,var(--red) 5%,transparent)}
+.nao-pedido-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700;white-space:nowrap;color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}
+.btn.warn{border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
+.hdet tr.clicavel{cursor:pointer}.hdet tr.clicavel:hover td{background:var(--soft)}
+#p3 .enviados .linha-nao-pedido td{opacity:.85}
 .du{padding:14px}
 .du1{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 .du2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
@@ -830,8 +835,10 @@ function rFim(){
   $("fAviso").className="aviso"+(trava?" conf":"");
   $("fAviso").textContent=trava||"Pronto! Se lembrar de alguma correção, dá para corrigir até o fim do dia, enquanto o comprador não conferir.";
   $("editar").hidden=!!trava;
-  $("fResumo").textContent=`Ver o que foi enviado (${its.length} ${its.length===1?"item":"itens"})`;
-  $("fBody").innerHTML=its.map(i=>`<tr><td>${esc(i.descricao)}</td><td class="num"><b>${fq(i.quantidade)}</b> ${esc(un(i.gramatura))}</td></tr>`).join("");
+  const linhas=linhasCatalogo(e.tipo,e.itens_pedido),faltam=linhas.filter(x=>!(x.i&&+x.i.quantidade>0)).length;
+  $("fResumo").textContent=`Pedido completo: ${its.length} de ${linhas.length} produtos pedidos`+(faltam&&!trava?" · confira se não esqueceu nada":"");
+  $("fBody").innerHTML=linhas.map(({p:pr,i})=>{const q=i?+i.quantidade:0;return `<tr class="${q>0?"":"linha-nao-pedido"}"><td>${esc(pr.descricao)}</td><td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}`:'<span class="nao-pedido-badge">não pediu</span>'}</td></tr>`}).join("");
+  document.querySelector("#p3 details.enviados").open=true;
 }
 $("editar").onclick=()=>{
   const e=P.env;P.qtd={};
@@ -1093,26 +1100,78 @@ function rHist(){
 $("cal").onclick=e=>{const b=e.target.closest("[data-k]");if(b){H.dia=b.dataset.k;H.tipo="";rHist()}};
 $("hPrev").onclick=()=>{H.m--;if(H.m<0){H.m=11;H.y--}carregarMes()};
 $("hNext").onclick=()=>{H.m++;if(H.m>11){H.m=0;H.y++}carregarMes()};
-$("hDia").onclick=async e=>{
+$("hDia").onclick=e=>{
   const tp=e.target.closest("[data-tp]");if(tp){H.tipo=H.tipo===tp.dataset.tp?"":tp.dataset.tp;rHist();return}
-  const b=e.target.closest("[data-pid]");if(!b)return;
+  const b=e.target.closest("[data-pid]");if(b)abrirDetalheHist(b.dataset.pid);
+};
+/* linhas = catálogo inteiro da lista + itens antigos que saíram do catálogo; quem não pediu aparece marcado */
+function linhasCatalogo(tipo,itens){
+  const porChave=new Map((itens||[]).map(i=>[kProd(i.codigo,i.descricao),i]));
+  const cat=(S.produtos[tipo]||[]).map(p=>({p,i:porChave.get(kProd(p.codigo,p.descricao))}));
+  const noCat=new Set(cat.map(x=>kProd(x.p.codigo,x.p.descricao)));
+  (itens||[]).forEach(i=>{if(!noCat.has(kProd(i.codigo,i.descricao))&&(+i.quantidade>0||+i.quantidade_original>0))cat.push({p:{codigo:i.codigo,descricao:i.descricao,gramatura:i.gramatura,foraCatalogo:true},i})});
+  return cat.sort((a,b)=>a.p.descricao.localeCompare(b.p.descricao));
+}
+async function abrirDetalheHist(pid){
   const [rp,ra]=await Promise.all([
-    db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,conferido_em,previsao_chegada,loja_id,usuario_id,observacao,itens_pedido(codigo,descricao,gramatura,quantidade,quantidade_original)").eq("id",b.dataset.pid).single(),
-    db.from("alteracoes_pedido").select("codigo,descricao,acao,observacao,perfil_responsavel,criado_em").eq("pedido_id",b.dataset.pid).order("criado_em")]);
+    db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,conferido_em,previsao_chegada,loja_id,usuario_id,observacao,itens_pedido(id,codigo,descricao,gramatura,quantidade,quantidade_original)").eq("id",pid).single(),
+    db.from("alteracoes_pedido").select("codigo,descricao,acao,observacao,perfil_responsavel,criado_em").eq("pedido_id",pid).order("criado_em")]);
   if(rp.error)return toast(msg(rp.error));
   const p=rp.data,l=S.lojas.find(x=>x.id===p.loja_id),alts=ra.data||[];
-  const altDe=i=>alts.filter(a=>a.codigo&&kProd(a.codigo,a.descricao)===kProd(i.codigo,i.descricao));
-  const its=(p.itens_pedido||[]).filter(i=>+i.quantidade>0||+i.quantidade_original>0).sort((a,b)=>a.descricao.localeCompare(b.descricao));
+  const altDe=k=>alts.filter(a=>a.codigo&&kProd(a.codigo,a.descricao)===k);
+  const linhas=linhasCatalogo(p.tipo,p.itens_pedido);
+  const pedidos=linhas.filter(x=>x.i&&+x.i.quantidade>0).length;
+  const conf=p.status_operacional==="CONFERIDO",edita=podeEditarCentral()&&!conf;
   const gerais=alts.filter(a=>!a.codigo);
   modal(`Pedido ${NOME_T(p.tipo)}`,`<div class="lojabig">${esc(nomeLoja(l))}</div>
     <p class="small">${br(p.data)} · enviado às ${hora(p.finalizado_em)} por ${esc(S.colab?.get(p.usuario_id)||"colaborador")}${p.previsao_chegada?` · 🚚 chega ${br(p.previsao_chegada)}`:""}</p>
-    <p>${p.status_operacional==="CONFERIDO"?`<span class="pill s-conferido">✓ Conferido ${p.conferido_em?"em "+new Date(p.conferido_em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}):""}</span>`:'<span class="pill s-finalizado">Aguardando conferência</span>'}</p>
+    <p>${conf?`<span class="pill s-conferido">✓ Conferido ${p.conferido_em?"em "+new Date(p.conferido_em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}):""}</span>`:'<span class="pill s-finalizado">Aguardando conferência</span>'}
+      <span class="small">· ${pedidos} de ${linhas.length} produtos pedidos</span></p>
     ${p.observacao?`<p class="small">Observação: ${esc(p.observacao)}</p>`:""}
-    <div class="scroll"><table><thead><tr><th>Produto</th><th class="num">Quantidade</th></tr></thead><tbody>
-    ${its.map(i=>{const a=altDe(i);return `<tr><td>${esc(i.descricao)}${a.map(x=>`<div class="small" style="color:var(--amb)">${{ALTEROU:"✏️",INCLUIU:"➕",EXCLUIU:"🗑️"}[x.acao]||"•"} ${esc(x.observacao||x.acao)}</div>`).join("")}</td><td class="num">${+i.quantidade>0?`<b>${fq(i.quantidade)}</b> ${esc(un(i.gramatura))}`:'<span style="color:var(--red)">excluído</span>'}</td></tr>`}).join("")||'<tr><td colspan="2" class="small">Sem itens.</td></tr>'}
+    ${edita?'<p class="small" style="margin:0 0 8px">Toque num produto para alterar, incluir ou excluir. Toda mudança pede motivo e fica na auditoria.</p>':conf&&podeEditarCentral()?'<p class="small" style="margin:0 0 8px">Pedido conferido: para mudar algo, toque em “Reabrir”.</p>':""}
+    <div class="scroll"><table class="hdet"><thead><tr><th>Produto</th><th class="num">Quantidade</th></tr></thead><tbody>
+    ${linhas.map(({p:pr,i},n)=>{const k=kProd(pr.codigo,pr.descricao),a=altDe(k),q=i?+i.quantidade:0;
+      return `<tr class="${q>0?"":"linha-nao-pedido"} ${edita?"clicavel":""}" ${edita?`data-hi="${n}"`:""}><td>${esc(pr.descricao)}${pr.foraCatalogo?' <span class="small">(fora do catálogo)</span>':""}${a.map(x=>`<div class="small" style="color:var(--amb)">${{ALTEROU:"✏️",INCLUIU:"➕",EXCLUIU:"🗑️"}[x.acao]||"•"} ${esc(x.observacao||x.acao)}</div>`).join("")}</td>
+        <td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}`:`<span class="nao-pedido-badge">${i?"excluído":"não pediu"}</span>`}</td></tr>`}).join("")||'<tr><td colspan="2" class="small">Sem produtos.</td></tr>'}
     </tbody></table></div>
-    ${gerais.length?`<p class="small">${gerais.map(a=>`${new Date(a.criado_em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})} · ${esc(a.observacao||a.acao)}`).join("<br>")}</p>`:""}`,[{t:"Fechar",c:"pri"}]);
-};
+    ${gerais.length?`<p class="small">${gerais.map(a=>`${new Date(a.criado_em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})} · ${esc(a.observacao||a.acao)}`).join("<br>")}</p>`:""}`,
+    [...(ehDev()?[{t:"🗑 Excluir pedido",c:"warn",f:()=>excluirPedidoHist(p,l)}]:[]),
+     ...(conf&&podeEditarCentral()?[{t:"Reabrir",c:"",f:()=>reabrirHist(p,l)}]:[]),
+     {t:"Fechar",c:"pri"}]);
+  $("mB").onclick=ev=>{const tr=ev.target.closest("tr[data-hi]");if(tr)editarItemHist(p,l,linhas[+tr.dataset.hi])};
+}
+function editarItemHist(p,l,{p:pr,i}){
+  const antes=i?+i.quantidade:0,existe=i&&antes>0;
+  const voltar=()=>abrirDetalheHist(p.id);
+  if(!existe&&pr.foraCatalogo)return toast("Este produto saiu do catálogo e não pode ser incluído de novo.");
+  modal(pr.descricao,`<p class="small">${esc(nomeLoja(l))} · ${esc(un(pr.gramatura))} · pedido de ${br(p.data)}</p>
+    <label class="f" for="nq">${existe?"Quantidade final":"Quantidade a incluir"}</label><input id="nq" inputmode="decimal" value="${existe?fq(antes):""}" placeholder="0">
+    <label class="f" for="mot" style="margin-top:12px">Motivo</label><input id="mot" placeholder="Ex.: loja ligou pedindo ajuste">`,
+    [{t:"Voltar",f:voltar},
+     ...(existe?[{t:"🗑 Excluir item",c:"warn",valida:()=>{if(!$("mot").value.trim()){toast("Informe o motivo: ele fica na auditoria.");return false}},
+        f:async()=>{const {error}=await db.rpc("recebimento_excluir_item",{p_item_id:i.id,p_motivo:$("mot").value.trim()});if(error)throw error;toast("Item excluído.");voltar()}}]:[]),
+     {t:existe?"Salvar":"Incluir",c:"pri",
+      valida:()=>{const n=parse($("nq").value);if(n==null||n<=0){toast(existe?"Para tirar o item, use “Excluir item”.":"Informe a quantidade.");return false}
+        if(ehUnidade(pr.gramatura)&&!Number.isInteger(n)){toast("Vendido por unidade: use número inteiro.");return false}
+        if(!$("mot").value.trim()){toast("Informe o motivo: ele fica na auditoria.");return false}},
+      f:async()=>{const n=parse($("nq").value),m=$("mot").value.trim();
+        const r=existe?await db.rpc("recebimento_alterar_quantidade",{p_item_id:i.id,p_quantidade:n,p_motivo:m})
+          :await db.rpc("recebimento_incluir_item",{p_pedido_id:p.id,p_produto_id:pr.id,p_quantidade:n,p_motivo:m});
+        if(r.error)throw r.error;toast(existe?"Quantidade alterada.":"Item incluído.");voltar()}}]);
+}
+function reabrirHist(p,l){
+  modal("Reabrir pedido",`<p><b>${esc(nomeLoja(l))}</b> · ${esc(NOME_T(p.tipo))} · ${br(p.data)}</p><label class="f" for="mot">Motivo da reabertura</label><input id="mot" placeholder="Ex.: loja pediu ajuste">`,
+    [{t:"Voltar",f:()=>abrirDetalheHist(p.id)},{t:"Reabrir",c:"pri",valida:()=>{if(!$("mot").value.trim()){toast("Informe o motivo.");return false}},
+      f:async()=>{const {error}=await db.rpc("recebimento_reabrir_pedido",{p_pedido_id:p.id,p_motivo:$("mot").value.trim()});if(error)throw error;toast("Pedido reaberto.");carregarMes();abrirDetalheHist(p.id)}}]);
+}
+function excluirPedidoHist(p,l){
+  modal("Excluir pedido inteiro?",`<p><b>${esc(nomeLoja(l))}</b> · ${esc(NOME_T(p.tipo))} · ${br(p.data)}</p>
+    <p class="aviso conf" style="text-align:left">O pedido, todos os itens e o registro de alterações serão apagados. Não dá para desfazer.</p>
+    <label class="f" for="confExc">Para confirmar, digite EXCLUIR</label><input id="confExc" autocomplete="off">`,
+    [{t:"Voltar",f:()=>abrirDetalheHist(p.id)},{t:"Excluir pedido",c:"warn",
+      valida:()=>{if($("confExc").value.trim().toUpperCase()!=="EXCLUIR"){toast("Digite EXCLUIR para confirmar.");return false}},
+      f:async()=>{const {error}=await db.rpc("dev_excluir_pedido",{p_pedido_id:p.id});if(error)throw error;toast("Pedido excluído.");carregarMes()}}]);
+}
 
 /* ============================================================ PAINEL DEV */
 const Dv=S.d;
