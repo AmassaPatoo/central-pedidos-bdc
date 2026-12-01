@@ -240,6 +240,12 @@ footer ul{columns:3 220px;padding-left:18px;margin:6px 0 0}
 .dias button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 .dias.dev label{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:20px;font-weight:600;cursor:pointer}
 .dias.dev input{width:18px;height:18px;accent-color:var(--blue)}
+.estq{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:10px;font-size:11px;font-weight:700;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+.ped td.est input{width:84px;border-style:dashed}
+.ped tr.errE .stp input{border-color:var(--line)}
+.ped th.est,.ped td.est{text-align:center}
+@media(max-width:600px){.ped td.est input{width:58px}.ped td.est{padding-left:2px;padding-right:2px}}
+@media print{.estq{border:0;padding:0;color:#000}}
 .diaq{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:10px;font-size:11px;font-weight:800;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
 .ftab .dd{display:block;font-size:.6em;font-weight:900;letter-spacing:.03em}
 .hdet tr.clicavel{cursor:pointer}.hdet tr.clicavel:hover td{background:var(--soft)}
@@ -373,7 +379,7 @@ body.largo .lh{min-width:84px}
       <div>
         <div class="card prevbox" id="prevBox" hidden><label class="f" for="prev" id="prevLbl">📅 Quando vai chegar? (dia útil)</label><input type="date" id="prev"><div class="msg" id="prevMsg" style="color:var(--red)"></div></div>
         <div class="card"><div style="padding:10px 12px 0"><input id="busca" placeholder="Procurar produto…" autocomplete="off" aria-label="Procurar produto"></div>
-        <div class="scroll"><table class="ped"><thead><tr><th>Produto</th><th class="num">Quantidade</th></tr></thead><tbody id="pBody"></tbody></table></div></div>
+        <div class="scroll"><table class="ped"><thead id="pHead"><tr><th>Produto</th><th class="num">Quantidade</th></tr></thead><tbody id="pBody"></tbody></table></div></div>
       </div>
       <aside class="side">
         <div class="card">
@@ -489,6 +495,9 @@ let LISTAS=[],SETORES=[];
 const listaDe=c=>LISTAS.find(l=>l.codigo===c);
 const NOME_T=c=>listaDe(c)?.nome||c;
 const pedeData=c=>!!listaDe(c)?.exige_previsao;
+const pedeEst=c=>!!listaDe(c)?.pede_estoque;
+const estTxt=v=>v==null||v===""?"":` <span class="estq" title="Estoque informado pela loja">est ${fq(v)}</span>`;
+const mapaEst=rows=>new Map((rows||[]).map(e=>[e.pedido_id+"|"+e.produto_id,+e.estoque]));
 const ordemL=(a,b)=>a.ordem-b.ordem||a.nome.localeCompare(b.nome);
 const ORDEM_IMPRESSAO=["02","03","08","07","05","06","10","04","09","14","12","13"];
 const ST={pendente:"SEM PEDIDO",aberto:"ABERTO",andamento:"PREENCHENDO",finalizado:"FINALIZADO",conferido:"CONFERIDO",conflito:"PEDIDOS"};
@@ -523,6 +532,8 @@ function modal(titulo,corpo,acoes){
 function fechar(){$("modal").hidden=true}
 $("modal").addEventListener("click",e=>{if(e.target.id==="modal")fechar()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){fechar();if(!$("printWrap").hidden)$("printWrap").hidden=true}});
+async function lerListas(){let r=await db.from("listas").select("codigo,nome,setor_id,exige_previsao,pede_estoque,ordem,ativo").order("ordem");
+  if(r.error&&/pede_estoque/.test(r.error.message||""))r=await db.from("listas").select("codigo,nome,setor_id,exige_previsao,ordem,ativo").order("ordem");return r}
 async function todas(q){/* paginação: o Supabase devolve no máximo 1000 linhas por vez */
   const out=[];for(let i=0;;i+=1000){const {data,error}=await q().range(i,i+999);if(error)throw error;out.push(...data);if(data.length<1000)return out}
 }
@@ -573,7 +584,7 @@ async function carregarUsuario(uid){
     db.from("lojas").select("id,codigo,nome").eq("ativo",true).order("codigo"),
     db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo,dias_entrega").eq("ativo",true).order("descricao"),
     db.from("setores").select("id,codigo,nome,ativo").eq("ativo",true).order("nome"),
-    db.from("listas").select("codigo,nome,setor_id,exige_previsao,ordem,ativo").order("ordem")]);
+    lerListas()]);
   const erro=rl.error||rp.error||rs.error||rli.error;
   if(erro){auth("aLogin","Não foi possível carregar lojas, listas e produtos: "+msg(erro));return}
   S.lojas=rl.data;SETORES=rs.data;LISTAS=rli.data;agruparProdutos(rp.data);
@@ -721,20 +732,33 @@ function confirmarLoja(){
 async function iniciar(){
   const {data:id,error}=await db.rpc("iniciar_pedido_rascunho_operador",{p_loja_id:P.loja.id,p_tipo:P.tipo,p_data:hoje(),p_observacao:null});
   if(error)return toast("Não foi possível começar o pedido: "+msg(error));
-  P.pedidoId=id;P.editando=false;P.qtd={};P.prev="";P.marco=0;P.dia=guarda.get("dias_"+id,{});
-  const [ri,rp,rm]=await Promise.all([
+  P.pedidoId=id;P.editando=false;P.qtd={};P.est={};P.cobrarEst=false;P.prev="";P.marco=0;P.dia=guarda.get("dias_"+id,{});
+  const [ri,rp,rm,re]=await Promise.all([
     db.from("itens_pedido").select("codigo,descricao,quantidade").eq("pedido_id",id),
     db.from("pedidos").select("previsao_chegada").eq("id",id).single(),
-    db.rpc("bdc_media_loja",{p_loja_id:P.loja.id,p_tipo:P.tipo})]);
+    db.rpc("bdc_media_loja",{p_loja_id:P.loja.id,p_tipo:P.tipo}),
+    pedeEst(P.tipo)?db.from("estoques_pedido").select("produto_id,estoque").eq("pedido_id",id):Promise.resolve({data:[]})]);
+  (re.data||[]).forEach(e=>{if(catalogo().some(p=>p.id===e.produto_id))P.est[e.produto_id]=fq(e.estoque)});
   const porChave=new Map(catalogo().map(p=>[kProd(p.codigo,p.descricao),p.id]));
   (ri.data||[]).forEach(i=>{const pid=porChave.get(kProd(i.codigo,i.descricao));if(pid&&+i.quantidade>0)P.qtd[pid]=fq(i.quantidade)});
   P.prev=rp.data?.previsao_chegada||"";
   P.medias={};(rm.data||[]).forEach(m=>P.medias[kProd(m.codigo,m.descricao)]=+m.media);
-  if(Object.keys(P.qtd).length)P.marco=1;
+  if(Object.keys(P.qtd).length||Object.keys(P.est).length)P.marco=1;
   P.etapa=2;$("busca").value="";rota();scrollTo({top:0});
-  if(Object.keys(P.qtd).length)toast("Continuando o pedido que você começou.");
+  if(Object.keys(P.qtd).length||Object.keys(P.est).length)toast("Continuando o pedido que você começou.");
+}
+function checarEst(p){const n=parse((P.est||{})[p.id]);
+  if(n===undefined)return P.cobrarEst?{c:"err errE",m:"Informe o estoque (0 se não tiver)"}:null;
+  if(n===null||n<0)return {c:"err errE",m:"Estoque inválido"};
+  if(n>99999)return {c:"err errE",m:"Estoque alto demais. Confira."};
+  return {c:"fill",m:""};
 }
 function checar(p,raw){
+  const q=checarQtd(p,raw);if(!pedeEst(P.tipo)||q.c.split(" ").includes("err"))return q;
+  const e=checarEst(p);if(!e)return q;if(e.c.startsWith("err"))return e;
+  return q.c.includes("fill")?q:{c:"fill",m:""};
+}
+function checarQtd(p,raw){
   const n=parse(raw);
   if(n===undefined||n===0)return {c:"",m:""};
   if(n===null||n<0)return {c:"err",m:"Número inválido"};
@@ -748,10 +772,12 @@ function checar(p,raw){
 function rTabela(){
   $("pLoja").textContent=nomeLoja(P.loja);
   $("pSub").textContent=P.editando?`✏️ Corrigindo o pedido de ${NOME_T(P.tipo)} enviado às ${hora(P.env?.finalizado_em)}`:`Pedido ${NOME_T(P.tipo)} · ${br(hoje())} · ${S.user.nome}`;
+  const est=pedeEst(P.tipo),nc=est?3:2;P.est=P.est||{};
+  $("pHead").innerHTML=est?'<tr><th>Produto</th><th class="num est">Estoque</th><th class="num">Pedido</th></tr>':'<tr><th>Produto</th><th class="num">Quantidade</th></tr>';
   $("pBody").innerHTML=catalogo().map((p,i,arr)=>{const c=checar(p,P.qtd[p.id]??"");
-    return sepForn(P.tipo,p,arr[i-1],2,"grp")+`<tr id="r${i}" class="${c.c}" data-busca="${esc((p.descricao+" "+p.codigo+" "+(p.fornecedor_codigo||"")).toLowerCase())}"><td><b>${esc(p.descricao)}</b><span class="chk" aria-hidden="true">✓</span><small>${metaProd(p)}</small>${temDias(p)?`<div class="dias" role="group" aria-label="Dia de entrega de ${esc(p.descricao)}">${p.dias_entrega.map(d=>`<button type="button" data-dia="${esc(d)}" data-i="${i}" aria-pressed="${(P.dia||{})[p.id]===d}">${esc(nomeDia(d))}</button>`).join("")}</div>`:""}<div class="msg">${c.m}</div></td>
-    <td class="num"><div class="stp"><button type="button" data-d="-1" data-i="${i}" aria-label="Diminuir ${esc(p.descricao)}">−</button><input id="q${i}" data-i="${i}" inputmode="decimal" autocomplete="off" value="${esc(P.qtd[p.id]??"")}" placeholder="0" aria-label="Quantidade de ${esc(p.descricao)}"><button type="button" data-d="1" data-i="${i}" aria-label="Aumentar ${esc(p.descricao)}">+</button></div></td></tr>`}).join("")
-    ||'<tr><td colspan="2" class="small">Nenhum produto ativo neste tipo. Fale com o DEV.</td></tr>';
+    return sepForn(P.tipo,p,arr[i-1],nc,"grp")+`<tr id="r${i}" class="${c.c}" data-busca="${esc((p.descricao+" "+p.codigo+" "+(p.fornecedor_codigo||"")).toLowerCase())}"><td><b>${esc(p.descricao)}</b><span class="chk" aria-hidden="true">✓</span><small>${metaProd(p)}</small>${temDias(p)?`<div class="dias" role="group" aria-label="Dia de entrega de ${esc(p.descricao)}">${p.dias_entrega.map(d=>`<button type="button" data-dia="${esc(d)}" data-i="${i}" aria-pressed="${(P.dia||{})[p.id]===d}">${esc(nomeDia(d))}</button>`).join("")}</div>`:""}<div class="msg">${c.m}</div></td>
+    ${est?`<td class="num est"><input id="e${i}" data-e="${i}" inputmode="decimal" autocomplete="off" value="${esc(P.est[p.id]??"")}" placeholder="—" aria-label="Estoque de ${esc(p.descricao)}"></td>`:""}<td class="num"><div class="stp"><button type="button" data-d="-1" data-i="${i}" aria-label="Diminuir ${esc(p.descricao)}">−</button><input id="q${i}" data-i="${i}" inputmode="decimal" autocomplete="off" value="${esc(P.qtd[p.id]??"")}" placeholder="0" aria-label="Quantidade de ${esc(p.descricao)}"><button type="button" data-d="1" data-i="${i}" aria-label="Aumentar ${esc(p.descricao)}">+</button></div></td></tr>`}).join("")
+    ||`<tr><td colspan="${nc}" class="small">Nenhum produto ativo neste tipo. Fale com o DEV.</td></tr>`;
   $("prevBox").hidden=!pedeData(P.tipo);$("prevLbl").textContent=`📅 Quando o pedido de ${NOME_T(P.tipo)} vai chegar? (dia útil)`;$("prev").value=P.prev||"";$("prev").min=hoje();$("prevMsg").textContent="";
   $("rev").textContent=P.editando?"Revisar correção":"Revisar pedido";
   filtrar();contar(true);rSave();
@@ -782,23 +808,25 @@ function rSave(){
   else {st="salvo";tx="Tudo salvo";sb=P.salvoEm?"Última gravação às "+P.salvoEm.toLocaleTimeString("pt-BR"):"Cada quantidade é gravada sozinha."}
   $("save").className="save "+st;$("saveTxt").textContent=tx;$("saveSub").textContent=sb;
 }
-function agendar(p){
+function agendar(p,est){
   if(P.editando)return;
-  pendentes.set(p.id,{pid:P.pedidoId,p});clearTimeout(tSave);tSave=setTimeout(gravar,600);rSave();
+  pendentes.set((est?"e:":"q:")+p.id,{pid:P.pedidoId,p,est});clearTimeout(tSave);tSave=setTimeout(gravar,600);rSave();
 }
 async function gravar(){
   if(gravando)return;gravando=true;rSave();
-  for(const [id,{pid,p}] of [...pendentes]){
-    const n=parse(P.qtd[id]);if(n===null||(n!==undefined&&n<0)){pendentes.delete(id);continue}
-    const {error}=await db.rpc("salvar_item_rascunho",{p_pedido_id:pid,p_codigo:String(p.codigo),p_descricao:p.descricao,p_gramatura:p.gramatura,p_quantidade:n||0});
-    if(error){falhou=true;if(!/fetch|network|Failed/i.test(error.message)){pendentes.delete(id);toast("Não foi possível salvar "+p.descricao+": "+error.message)}break}
-    pendentes.delete(id);falhou=false;P.salvoEm=new Date();
+  for(const [k,{pid,p,est}] of [...pendentes]){
+    const n=parse(est?(P.est||{})[p.id]:P.qtd[p.id]);if(n===null||(n!==undefined&&(n<0||(est&&n>99999)))){pendentes.delete(k);continue}
+    const {error}=est?await db.rpc("bdc_salvar_estoque_rascunho",{p_pedido_id:pid,p_produto_id:p.id,p_estoque:n===undefined?null:n})
+      :await db.rpc("salvar_item_rascunho",{p_pedido_id:pid,p_codigo:String(p.codigo),p_descricao:p.descricao,p_gramatura:p.gramatura,p_quantidade:n||0});
+    if(error){falhou=true;if(!/fetch|network|Failed/i.test(error.message)){pendentes.delete(k);toast("Não foi possível salvar "+(est?"o estoque de ":"")+p.descricao+": "+error.message)}break}
+    pendentes.delete(k);falhou=false;P.salvoEm=new Date();
   }
   gravando=false;rSave();
   if(pendentes.size){clearTimeout(tSave);tSave=setTimeout(gravar,falhou?8000:300)}
 }
 addEventListener("online",()=>{if(pendentes.size){falhou=false;gravar()}});
 $("pBody").addEventListener("input",e=>{
+  const ie=e.target.dataset.e;if(ie!=null){const p=catalogo()[ie];P.est[p.id]=e.target.value;linha(ie);contar();agendar(p,true);return}
   const i=e.target.dataset.i;if(i==null)return;const p=catalogo()[i];
   P.qtd[p.id]=e.target.value;linha(i);contar();agendar(p);
 });
@@ -813,7 +841,7 @@ $("pBody").addEventListener("click",e=>{
   const i=b.dataset.i,p=catalogo()[i],n=Math.max(0,Math.round(((parse(P.qtd[p.id])||0)+Number(b.dataset.d))*100)/100);
   P.qtd[p.id]=n?fq(n):"";$("q"+i).value=P.qtd[p.id];vib();linha(i);contar();agendar(p);
 });
-$("pBody").addEventListener("focusin",e=>{if(e.target.matches("input[data-i]"))e.target.select()});
+$("pBody").addEventListener("focusin",e=>{if(e.target.matches("input[data-i],input[data-e]"))e.target.select()});
 $("prev").addEventListener("change",e=>{P.prev=e.target.value;$("prevMsg").textContent=""});
 $("trocar").onclick=()=>{
   if(P.editando)return modal("Sair sem reenviar?","<p>As correções não vão ser enviadas. O pedido que você mandou antes continua valendo.</p>",
@@ -830,9 +858,13 @@ function festa(){
   let f=0;const loop=()=>{x.clearRect(0,0,W,H);ps.forEach(p=>{p.vy+=.35;p.x+=p.vx;p.y+=p.vy;p.a+=.2;x.save();x.translate(p.x,p.y);x.rotate(p.a);x.fillStyle=p.c;x.fillRect(-p.r/2,-p.r/2,p.r,p.r*1.6);x.restore()});if(++f<120)requestAnimationFrame(loop);else c.remove()};loop();
 }
 function revisar(){
-  const {n,e}=contar(true);
-  if(e){toast("Corrija os produtos marcados em vermelho.");document.querySelector("#pBody tr.err input")?.focus();return}
-  if(!n){toast("Digite a quantidade de pelo menos um produto.");return}
+  const est=pedeEst(P.tipo);
+  if(est){P.cobrarEst=true;catalogo().forEach((_,i)=>linha(i))}
+  const {e}=contar(true);
+  if(e){const faltaEst=est&&catalogo().some(p=>parse(P.est[p.id])===undefined);
+    if(faltaEst&&$("busca").value){$("busca").value="";filtrar()}
+    toast(faltaEst?"Preencha o estoque de todos os produtos (0 se não tiver).":"Corrija os produtos marcados em vermelho.");document.querySelector("#pBody tr.err input")?.focus();return}
+  if(!catalogo().some(p=>parse(P.qtd[p.id])>0)){toast("Digite a quantidade de pelo menos um produto.");return}
   if(pedeData(P.tipo)){const d=P.prev,dw=d?new Date(d+"T12:00").getDay():-1;
     const m=!d?"Informe quando o pedido vai chegar.":d<hoje()?"A chegada não pode ser antes de hoje.":(dw===0||dw===6)?"Escolha um dia útil (segunda a sexta).":"";
     if(m){$("prevMsg").textContent=m;$("prev").focus();toast(m);return}}
@@ -842,7 +874,8 @@ function revisar(){
     `<div class="small">Loja</div><div class="lojabig">${esc(nomeLoja(P.loja))}</div>
      <p class="small">${NOME_T(P.tipo)} · ${br(hoje())}${pedeData(P.tipo)?" · chegada "+br(P.prev):""}</p>
      <div class="scroll"><table><thead><tr><th>Produto</th><th class="num">Qtd</th></tr></thead><tbody>
-     ${itens.map(x=>`<tr><td>${esc(x.p.descricao)}${checar(x.p,P.qtd[x.p.id]).c.includes("wrn")?' <span class="pill s-andamento">conferir</span>':""}</td><td class="num"><b>${fq(x.n)}</b> ${esc(un(x.p.gramatura))}${diaTxt((P.dia||{})[x.p.id])}</td></tr>`).join("")}</tbody></table></div>
+     ${itens.map(x=>`<tr><td>${esc(x.p.descricao)}${checar(x.p,P.qtd[x.p.id]).c.includes("wrn")?' <span class="pill s-andamento">conferir</span>':""}</td><td class="num"><b>${fq(x.n)}</b> ${esc(un(x.p.gramatura))}${diaTxt((P.dia||{})[x.p.id])}${est?estTxt(parse(P.est[x.p.id])):""}</td></tr>`).join("")}</tbody></table></div>
+     ${est?`<p class="small">✓ Estoque informado dos ${catalogo().length} produtos.</p>`:""}
      ${altos.length?`<label class="switch"><input type="checkbox" id="okAlto"> Conferi o estoque ${altos.length===1?"deste item":"destes "+altos.length+" itens"} marcados</label>`:""}`,
     [{t:"Voltar e corrigir"},{t:ed?"Reenviar pedido":"Enviar pedido",c:"ok",
       valida:()=>{if(altos.length&&!$("okAlto").checked){toast("Marque que conferiu os itens marcados.");return false}},
@@ -852,7 +885,8 @@ $("rev").onclick=revisar;
 async function enviar(itens){
   const bt=$("rev");bt.disabled=true;bt.textContent="Enviando…";
   clearTimeout(tSave);pendentes.clear();falhou=false;
-  const {data,error}=await db.rpc("bdc_enviar_pedido",{p_pedido_id:P.pedidoId,p_itens:itens.map(x=>({produto_id:x.p.id,quantidade:x.n,dia:temDias(x.p)?(P.dia||{})[x.p.id]||null:null})),p_previsao:pedeData(P.tipo)?P.prev:null,p_observacao:null});
+  const {data,error}=await db.rpc("bdc_enviar_pedido",{p_pedido_id:P.pedidoId,p_itens:itens.map(x=>({produto_id:x.p.id,quantidade:x.n,dia:temDias(x.p)?(P.dia||{})[x.p.id]||null:null})),p_previsao:pedeData(P.tipo)?P.prev:null,p_observacao:null,
+    ...(pedeEst(P.tipo)?{p_estoques:catalogo().map(p=>({produto_id:p.id,estoque:parse(P.est[p.id])??null}))}:{})});
   bt.disabled=false;bt.textContent=P.editando?"Revisar correção":"Revisar pedido";
   if(error){modal("Pedido não enviado",`<p>${esc(msg(error))}</p><p class="small">Nada foi perdido: as quantidades continuam na tela.</p>`,[{t:"Entendi",c:"pri"}]);return}
   const corr=P.editando;P.editando=false;
@@ -865,6 +899,8 @@ async function abrirEnviado(id,o={}){
     db.rpc("bdc_posicao_envio",{p_pedido_id:id})]);
   if(rp.error)return toast("Não foi possível abrir o pedido: "+msg(rp.error));
   const p=rp.data;
+  const re=pedeEst(p.tipo)?await db.from("estoques_pedido").select("produto_id,estoque").eq("pedido_id",id):{data:[]};
+  p.est=Object.fromEntries((re.data||[]).map(e=>[e.produto_id,+e.estoque]));
   P.loja=S.lojas.find(l=>l.id===p.loja_id)||P.loja;P.tipo=p.tipo;P.pedidoId=p.id;
   P.env={...p,alt:(ra.data||[]).some(a=>["ALTEROU","INCLUIU","EXCLUIU"].includes(a.acao)),corr:(ra.data||[]).filter(a=>a.acao==="LOJA_CORRIGIU"),pos:rpos.data,corrigido:o.corrigido};
   P.etapa=3;rota();scrollTo({top:0});
@@ -886,7 +922,7 @@ function rFim(){
   $("editar").hidden=!!trava;
   const linhas=linhasCatalogo(e.tipo,e.itens_pedido),faltam=linhas.filter(x=>!(x.i&&+x.i.quantidade>0)).length;
   $("fResumo").textContent=`Pedido completo: ${its.length} de ${linhas.length} produtos pedidos`+(faltam&&!trava?" · confira se não esqueceu nada":"");
-  $("fBody").innerHTML=linhas.map(({p:pr,i})=>{const q=i?+i.quantidade:0;return `<tr class="${q>0?"":"linha-nao-pedido"}"><td>${esc(pr.descricao)}</td><td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}${diaTxt(i.dia_entrega)}`:'<span class="nao-pedido-badge">não pediu</span>'}</td></tr>`}).join("");
+  $("fBody").innerHTML=linhas.map(({p:pr,i})=>{const q=i?+i.quantidade:0,et=estTxt((e.est||{})[pr.id]);return `<tr class="${q>0?"":"linha-nao-pedido"}"><td>${esc(pr.descricao)}</td><td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}${diaTxt(i.dia_entrega)}${et}`:'<span class="nao-pedido-badge">não pediu</span>'+et}</td></tr>`}).join("");
   document.querySelector("#p3 details.enviados").open=true;
 }
 $("editar").onclick=()=>{
@@ -894,6 +930,7 @@ $("editar").onclick=()=>{
   const porChave=new Map(catalogo().map(p=>[kProd(p.codigo,p.descricao),p.id]));
   (e.itens_pedido||[]).forEach(i=>{const pid=i.produto_id&&catalogo().some(p=>p.id===i.produto_id)?i.produto_id:porChave.get(kProd(i.codigo,i.descricao));if(pid)P.qtd[pid]=fq(i.quantidade)});
   P.dia={};(e.itens_pedido||[]).forEach(i=>{const pid=i.produto_id&&catalogo().some(p=>p.id===i.produto_id)?i.produto_id:porChave.get(kProd(i.codigo,i.descricao));if(pid&&i.dia_entrega)P.dia[pid]=i.dia_entrega});
+  P.est={};Object.entries(e.est||{}).forEach(([k,v])=>P.est[k]=fq(v));P.cobrarEst=false;
   P.prev=e.previsao_chegada||"";P.editando=true;P.marco=3;
   db.rpc("bdc_media_loja",{p_loja_id:P.loja.id,p_tipo:P.tipo}).then(r=>{P.medias={};(r.data||[]).forEach(m=>P.medias[kProd(m.codigo,m.descricao)]=+m.media)});
   P.etapa=2;$("busca").value="";rota();scrollTo({top:0});toast("Pode corrigir. Depois é só reenviar.");
@@ -932,8 +969,11 @@ async function carregarCentral(){
     let alts=[];
     if(ids.length){const ra=await db.from("alteracoes_pedido").select("pedido_id,codigo,descricao,acao").in("pedido_id",ids).in("acao",["ALTEROU","INCLUIU","EXCLUIU"]);alts=ra.data||[]}
     const altSet=new Set(alts.map(a=>a.pedido_id+"|"+kProd(a.codigo,a.descricao)));
+    let est=new Map();
+    if(ids.length&&pedeEst(t)){try{est=mapaEst(await todas(()=>db.from("estoques_pedido").select("pedido_id,produto_id,estoque").in("pedido_id",ids).order("pedido_id").order("produto_id")))}catch(_){/* sem estoque: segue */}}
+    if(meu!==carregando)return;
     const porTipo={};TIPOS_SETOR().forEach(x=>{const r=resolver(resumo.filter(p=>p.tipo===x),new Map());porTipo[x]=S.lojas.filter(l=>r[l.id]?.ped).length});
-    C.dados={R,altSet,ocultos:ocu.data||[],porTipo,col,em:new Date()};
+    C.dados={R,altSet,est,ocultos:ocu.data||[],porTipo,col,em:new Date()};
     rCentral();
   }catch(e){if(meu===carregando)$("cSub").textContent="Não foi possível carregar: "+msg(e)}
 }
@@ -985,7 +1025,7 @@ function rCentral(){
       if(r.st==="pendente")return '<td class="c na">—</td>';
       if(r.st==="conflito")return '<td class="c na" title="Escolha o pedido oficial">⚠</td>';
       const v=qtdDe(r.ped,p),alt=D.altSet.has(r.ped.id+"|"+kProd(p.codigo,p.descricao));
-      return `<td class="c ${alt?"alt":""} ${r.st==="conferido"?"lock":""}" data-l="${l.id}" data-i="${i}">${v?fq(v)+diaTxt(diaDe(r.ped,p)):'<span class="small">0</span>'}</td>`}).join("")}<td class="tot">${fq(totalProd(p,R,ls))}</td></tr>`).join("");
+      return `<td class="c ${alt?"alt":""} ${r.st==="conferido"?"lock":""}" data-l="${l.id}" data-i="${i}">${v?fq(v)+diaTxt(diaDe(r.ped,p)):'<span class="small">0</span>'}${estTxt(D.est?.get(r.ped.id+"|"+p.id))}</td>`}).join("")}<td class="tot">${fq(totalProd(p,R,ls))}</td></tr>`).join("");
   $("mx").innerHTML=head+"<tbody>"+(body||`<tr><td class="small" colspan="${ls.length+2}">Nenhum produto ativo neste tipo.</td></tr>`)+"</tbody>";
   rOcultos();
   $("cRodape").textContent=edita?"Toque numa quantidade para ajustar. Toda alteração pede motivo e fica na auditoria (marca amarela).":"Visualização somente leitura.";
@@ -1169,6 +1209,8 @@ async function abrirDetalheHist(pid){
     db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,conferido_em,previsao_chegada,loja_id,usuario_id,observacao,itens_pedido(id,codigo,descricao,gramatura,quantidade,quantidade_original,dia_entrega)").eq("id",pid).single(),
     db.from("alteracoes_pedido").select("codigo,descricao,acao,observacao,perfil_responsavel,criado_em").eq("pedido_id",pid).order("criado_em")]);
   if(rp.error)return toast(msg(rp.error));
+  const rEst=pedeEst(rp.data.tipo)?await db.from("estoques_pedido").select("pedido_id,produto_id,estoque").eq("pedido_id",pid):{data:[]};
+  const estH=mapaEst(rEst.data);
   const p=rp.data,l=S.lojas.find(x=>x.id===p.loja_id),alts=ra.data||[];
   const altDe=k=>alts.filter(a=>a.codigo&&kProd(a.codigo,a.descricao)===k);
   const linhas=linhasCatalogo(p.tipo,p.itens_pedido);
@@ -1184,7 +1226,7 @@ async function abrirDetalheHist(pid){
     <div class="scroll"><table class="hdet"><thead><tr><th>Produto</th><th class="num">Quantidade</th></tr></thead><tbody>
     ${linhas.map(({p:pr,i},n)=>{const k=kProd(pr.codigo,pr.descricao),a=altDe(k),q=i?+i.quantidade:0;
       return `<tr class="${q>0?"":"linha-nao-pedido"} ${edita?"clicavel":""}" ${edita?`data-hi="${n}"`:""}><td>${esc(pr.descricao)}${pr.foraCatalogo?' <span class="small">(fora do catálogo)</span>':""}${a.map(x=>`<div class="small" style="color:var(--amb)">${{ALTEROU:"✏️",INCLUIU:"➕",EXCLUIU:"🗑️"}[x.acao]||"•"} ${esc(x.observacao||x.acao)}</div>`).join("")}</td>
-        <td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}${diaTxt(i.dia_entrega)}`:`<span class="nao-pedido-badge">${i?"excluído":"não pediu"}</span>`}</td></tr>`}).join("")||'<tr><td colspan="2" class="small">Sem produtos.</td></tr>'}
+        <td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}${diaTxt(i.dia_entrega)}`:`<span class="nao-pedido-badge">${i?"excluído":"não pediu"}</span>`}${estTxt(estH.get(p.id+"|"+pr.id))}</td></tr>`}).join("")||'<tr><td colspan="2" class="small">Sem produtos.</td></tr>'}
     </tbody></table></div>
     ${gerais.length?`<p class="small">${gerais.map(a=>`${new Date(a.criado_em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})} · ${esc(a.observacao||a.acao)}`).join("<br>")}</p>`:""}`,
     [...(ehDev()?[{t:"🗑 Excluir pedido",c:"warn",f:()=>excluirPedidoHist(p,l)}]:[]),
@@ -1237,12 +1279,12 @@ function abrirDev(){$("dUsuarios").hidden=Dv.aba!=="usuarios";$("dProdutos").hid
   ({usuarios:carregarUsuarios,produtos:carregarProdutosDev,listas:rListas})[Dv.aba]()}
 
 /* ---------- listas por setor ---------- */
-async function recarregarListas(){const {data,error}=await db.from("listas").select("codigo,nome,setor_id,exige_previsao,ordem,ativo").order("ordem");if(error)throw error;LISTAS=data}
+async function recarregarListas(){const {data,error}=await lerListas();if(error)throw error;LISTAS=data}
 function rListas(){
   $("dlConteudo").innerHTML=SETORES.map(st=>{const ls=LISTAS.filter(l=>l.setor_id===st.id).sort(ordemL);
     return `<div class="card du"><div class="du1"><div><b style="font-size:18px">${esc(st.nome)}</b><div class="small">${ls.filter(l=>l.ativo).length} ${ls.filter(l=>l.ativo).length===1?"lista ativa":"listas ativas"}</div></div><button class="btn pri" data-nl="${esc(st.id)}">+ Nova lista</button></div>
-      ${ls.length?`<div class="scroll" style="margin-top:10px"><table class="lt"><thead><tr><th>Lista</th><th>Produtos</th><th>Data de chegada</th><th>Situação</th><th></th></tr></thead><tbody>
-      ${ls.map(l=>`<tr><td><b>${esc(l.nome)}</b><div class="small">ordem ${l.ordem}</div></td><td class="num">${(S.produtos[l.codigo]||[]).length}</td><td>${l.exige_previsao?"pede":"—"}</td>
+      ${ls.length?`<div class="scroll" style="margin-top:10px"><table class="lt"><thead><tr><th>Lista</th><th>Produtos</th><th>Data de chegada</th><th>Estoque</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${ls.map(l=>`<tr><td><b>${esc(l.nome)}</b><div class="small">ordem ${l.ordem}</div></td><td class="num">${(S.produtos[l.codigo]||[]).length}</td><td>${l.exige_previsao?"pede":"—"}</td><td>${l.pede_estoque?"pede":"—"}</td>
         <td><span class="pill ${l.ativo?"s-finalizado":"s-pendente"}">${l.ativo?"ativa":"inativa"}</span></td>
         <td class="num"><button class="btn" data-vp="${esc(l.codigo)}">Produtos</button> <button class="btn" data-el="${esc(l.codigo)}">Editar</button> <button class="btn" data-al="${esc(l.codigo)}">${l.ativo?"Desativar":"Ativar"}</button></td></tr>`).join("")}
       </tbody></table></div>`:`<p class="small" style="margin:10px 0 0">Nenhuma lista ainda. Crie a primeira para este setor começar a fazer pedidos.</p>`}</div>`}).join("");
@@ -1256,9 +1298,10 @@ function formLista(l,setorId){
     ${l?`<label class="f" for="flSetor" style="margin-top:10px">Setor</label><select id="flSetor">${SETORES.map(x=>`<option value="${esc(x.id)}" ${x.id===l.setor_id?"selected":""}>${esc(x.nome)}</option>`).join("")}</select>
     <p class="small" style="margin:4px 0 0">Mudar o setor leva junto os produtos e os pedidos antigos desta lista.</p>`:""}
     <label class="switch" style="margin-top:6px"><input type="checkbox" id="flData" ${l?.exige_previsao?"checked":""}> Pedir a data de chegada (como nas Uvas)</label>
+    <label class="switch" style="margin-top:6px"><input type="checkbox" id="flEst" ${(l?l.pede_estoque:LISTAS.some(x=>x.setor_id===st.id&&x.pede_estoque))?"checked":""}> Pedir o estoque de cada produto (coluna Estoque ao lado do Pedido)</label>
     ${l?"":'<p class="small">Depois de criar, adicione os produtos em “Produtos”.</p>'}`,
     [{t:"Cancelar"},{t:"Salvar",c:"pri",valida:()=>{if(!$("flNome").value.trim()){toast("Informe o nome da lista.");return false}},
-      f:async()=>{const v={nome:$("flNome").value.trim(),ordem:parseInt($("flOrdem").value)||prox,exige_previsao:$("flData").checked};
+      f:async()=>{const v={nome:$("flNome").value.trim(),ordem:parseInt($("flOrdem").value)||prox,exige_previsao:$("flData").checked,...(LISTAS.some(x=>"pede_estoque" in x)?{pede_estoque:$("flEst").checked}:{})};
         const r=l?await db.from("listas").update({...v,atualizado_em:new Date().toISOString()}).eq("codigo",l.codigo):await db.from("listas").insert({...v,codigo:codigoLista(v.nome),setor_id:st.id,ativo:true});
         if(r.error)throw r.error;
         const novoSetor=l&&$("flSetor")?.value;let movida="";
