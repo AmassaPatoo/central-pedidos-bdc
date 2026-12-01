@@ -243,6 +243,29 @@ footer ul{columns:3 220px;padding-left:18px;margin:6px 0 0}
 .setorsel{margin-left:auto;display:flex;align-items:center;gap:8px;color:#bcd5e7;font-size:14px;font-weight:600;padding:0 0 6px}
 .setorsel select{width:auto;min-height:38px;background:#173b56;color:#fff;border-color:#35607e;font-weight:700}
 .lt{width:100%}.lt td,.lt th{vertical-align:middle}
+/* ---------- V10: cabeçalho e tela larga ---------- */
+nav a{flex:none}
+nav a .ct{display:none}
+.setorsel{flex:none}
+body.largo main{max-width:none;padding-left:clamp(16px,2vw,32px);padding-right:clamp(16px,2vw,32px)}
+body.largo header .top,body.largo nav{max-width:none}
+body.largo .mx{width:100%}
+body.largo .lh{min-width:84px}
+.mx .it .small{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mx .ocu{margin:0;min-height:26px;padding:0 8px;font-size:12px}
+@media(max-width:760px){
+  header{padding-top:10px}
+  nav{flex-wrap:wrap;gap:2px;margin-top:8px}
+  nav a{padding:10px 12px;font-size:15px}
+  nav a .lg{display:none}
+  nav a .ct{display:inline}
+  .setorsel{order:-1;width:100%;margin:0 0 6px;padding:0;justify-content:space-between}
+  .setorsel select{flex:1;max-width:260px}
+  #dTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #dTabs button,.tabs button{min-width:0}
+  .cbar>div:not(.presets){width:100%}
+  .cbar .imp{margin-left:0;width:100%}
+}
 @media(max-width:600px){.user span{display:none}.du2 select{flex:1}}
 </style>
 </head>
@@ -584,10 +607,10 @@ $("sair").onclick=sair;
 function abrirApp(){
   $("v-auth").hidden=true;$("sair").hidden=false;
   $("user").innerHTML=`<b>${esc(S.user.nome)}</b>${esc({OPERADOR:"Operador",COMPRADOR:"Comprador",ADMIN:"Administrador",DEV:"DEV"}[perfil()]||perfil())}${setorFixo()?" · "+esc(setorAtual()?.nome||""):""}`;
-  const abas=[["pedido","Fazer pedido"]];
-  if(podeCentral())abas.push(["central","Central do comprador"],["historico","Histórico"]);
-  if(ehDev())abas.push(["dev","Painel DEV"]);
-  $("nav").innerHTML=abas.map(([k,t])=>`<a href="#${k}" id="n-${k}">${t}</a>`).join("")+
+  const abas=[["pedido","Fazer pedido","Pedido"]];
+  if(podeCentral())abas.push(["central","Central do comprador","Central"],["historico","Histórico","Histórico"]);
+  if(ehDev())abas.push(["dev","Painel DEV","DEV"]);
+  $("nav").innerHTML=abas.map(([k,t,c])=>`<a href="#${k}" id="n-${k}"><span class="lg">${t}</span><span class="ct">${c}</span></a>`).join("")+
     (setorFixo()?"":`<label class="setorsel" for="setorSel">Setor <select id="setorSel">${SETORES.map(x=>`<option value="${esc(x.id)}" ${x.id===S.setor?"selected":""}>${esc(x.nome)}</option>`).join("")}</select></label>`);
   $("nav").hidden=false;
   $("setorSel")?.addEventListener("change",e=>trocarSetor(e.target.value));
@@ -603,6 +626,7 @@ function rota(){
   if(!S.user)return;
   const pedidas=location.hash.slice(1),ok=[...$("nav").querySelectorAll("a")].map(a=>a.id.slice(2));
   const v=ok.includes(pedidas)?pedidas:"pedido";S.view=v;
+  document.body.classList.toggle("largo",v==="central");
   ["pedido","central","historico","dev"].forEach(x=>{$("v-"+x).hidden=x!==v;$("n-"+x)?.classList.toggle("on",x===v)});
   if(v!=="central")pararTempoReal();
   ({pedido:rPedido,central:abrirCentral,historico:abrirHistorico,dev:abrirDev})[v]();
@@ -928,7 +952,7 @@ function rCentral(){
     const dt=r.dia&&r.dia!==C.fim?`<em class="dt">pedido de ${curta(r.dia)}</em>`:"";
     const nv=r.rasc?`<em class="dt" title="A loja começou um pedido mais novo e ainda não enviou">✏️ preenchendo ${curta(r.rasc.data)}</em>`:"";
     return `<th class="lh s-${r.st}"><b>${esc(l.codigo)}</b>${esc(l.nome)}<span>${r.st==="conflito"?r.grupo.length+" PEDIDOS":ST[r.st]}</span>${chega}${dt}${nv}${b}</th>`}).join("")}<th class="tot">Total</th></tr></thead>`;
-  const body=cat.map((p,i)=>ocu.has(kProd(p.codigo,p.descricao))?"":`<tr><td class="it"><b>${esc(p.descricao)}</b><div class="small">${esc(p.codigo)} · ${esc(un(p.gramatura).toUpperCase())}</div>${edita?`<button type="button" class="ocu" data-o="${i}" title="Some da Central e da impressão. Não apaga dos pedidos.">Ocultar</button>`:""}</td>${ls.map(l=>{
+  const body=cat.map((p,i)=>ocu.has(kProd(p.codigo,p.descricao))?"":`<tr><td class="it"><b>${esc(p.descricao)}</b><div class="small">${esc(p.codigo)} · ${esc(un(p.gramatura).toUpperCase())}${edita?`<button type="button" class="ocu" data-o="${i}" title="Some da Central e da impressão. Não apaga dos pedidos.">Ocultar</button>`:""}</div></td>${ls.map(l=>{
       const r=R[l.id];
       if(r.st==="pendente")return '<td class="c na">—</td>';
       if(r.st==="conflito")return '<td class="c na" title="Escolha o pedido oficial">⚠</td>';
