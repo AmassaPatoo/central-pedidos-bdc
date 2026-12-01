@@ -233,6 +233,8 @@ footer ul{columns:3 220px;padding-left:18px;margin:6px 0 0}
 .linha-nao-pedido td{color:var(--mute);background:color-mix(in srgb,var(--red) 5%,transparent)}
 .nao-pedido-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;font-weight:700;white-space:nowrap;color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}
 .btn.warn{border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
+.ped tr.grp td,.mx tr.grp td{background:color-mix(in srgb,var(--blue) 12%,var(--card));color:var(--blue);font-weight:800;font-size:13px;padding:6px 12px;letter-spacing:.01em}
+.ftab tr.fg td{background:#cfcfcf!important;font-weight:900;text-align:left;font-size:.78em;padding:.12em .4em;border-top:1.5px solid #000}
 .hdet tr.clicavel{cursor:pointer}.hdet tr.clicavel:hover td{background:var(--soft)}
 #p3 .enviados .linha-nao-pedido td{opacity:.85}
 .du{padding:14px}
@@ -446,7 +448,7 @@ body.largo .lh{min-width:84px}
     <div class="cbar card">
       <div style="flex:1;min-width:200px"><label class="f" for="pdBusca">Procurar</label><input id="pdBusca" placeholder="Código ou descrição"></div>
       <div><label class="f" for="pdTipo">Lista</label><select id="pdTipo"></select></div>
-      <button class="btn pri" id="pdNovo">+ Novo produto</button>
+      <button class="btn" id="pdColar">📋 Colar da planilha</button><button class="btn pri" id="pdNovo">+ Novo produto</button>
     </div>
     <div class="card scroll"><table id="pdTab"><thead><tr><th>Produto</th><th>Lista</th><th>Unidade</th><th>Situação</th><th></th></tr></thead><tbody></tbody></table></div>
   </div>
@@ -495,7 +497,7 @@ const addDia=(s,n)=>{const [y,m,d]=s.split("-").map(Number);return ymd(new Date(
 const br=s=>s?s.slice(0,10).split("-").reverse().join("/"):"";
 const curta=s=>s?br(s).slice(0,5):"";
 const hora=iso=>iso?new Date(iso).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):"";
-const un=g=>{const v=String(g||"").toUpperCase().trim();return v==="QUILOGRAMA"?"kg":v==="UNIDADE"?"und":v.toLowerCase()};
+const un=g=>{const v=String(g||"").toUpperCase().trim();return v==="QUILOGRAMA"?"kg":v==="UNIDADE"?"und":String(g||"").trim()};
 const ehUnidade=g=>["UNIDADE","UND","UN"].includes(String(g||"").toUpperCase().trim());
 const kProd=(c,d)=>String(c).trim()+"|"+String(d).trim().toUpperCase();
 const msg=e=>(e&&(e.message||e.error_description))||String(e||"Erro desconhecido");
@@ -531,7 +533,12 @@ const ehDev=()=>perfil()==="DEV";
 const setorFixo=()=>["OPERADOR","COMPRADOR"].includes(perfil())&&!!S.user?.setor_id;
 const setorAtual=()=>SETORES.find(x=>x.id===S.setor);
 const TIPOS_SETOR=()=>LISTAS.filter(l=>l.ativo&&l.setor_id===S.setor).sort(ordemL).map(l=>l.codigo);
-function agruparProdutos(lista_){S.produtos={};lista_.forEach(p=>(S.produtos[p.tipo]??=[]).push(p))}
+const ordemProd=(a,b)=>(a.fornecedor_codigo||"~").localeCompare(b.fornecedor_codigo||"~","pt",{numeric:true})||a.descricao.localeCompare(b.descricao);
+function agruparProdutos(lista_){S.produtos={};lista_.forEach(p=>(S.produtos[p.tipo]??=[]).push(p));Object.values(S.produtos).forEach(a=>a.sort(ordemProd))}
+const temForn=t=>(S.produtos[t]||[]).some(p=>p.fornecedor_codigo);
+const metaProd=p=>`${p.fornecedor_codigo?"Forn. "+esc(p.fornecedor_codigo)+" · ":""}${esc(p.codigo)} · ${esc(un(p.gramatura).toUpperCase())}`;
+/* linha separadora quando muda o fornecedor (só em listas que usam fornecedor) */
+const sepForn=(t,p,ant,cols,cls)=>!temForn(t)||(ant&&(ant.fornecedor_codigo||"")===(p.fornecedor_codigo||""))?"":`<tr class="${cls}"><td colspan="${cols}">${p.fornecedor_codigo?"Fornecedor "+esc(p.fornecedor_codigo):"Sem fornecedor"}</td></tr>`;
 
 /* ============================================================ ACESSO */
 const TELAS_AUTH=["aCarregando","aLogin","aCadastro","aEnviado","aEsqueci","aNova","aPendente","aBloqueado"];
@@ -553,7 +560,7 @@ async function carregarUsuario(uid){
   S.user=data;
   const [rl,rp,rs,rli]=await Promise.all([
     db.from("lojas").select("id,codigo,nome").eq("ativo",true).order("codigo"),
-    db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo").eq("ativo",true).order("descricao"),
+    db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo").eq("ativo",true).order("descricao"),
     db.from("setores").select("id,codigo,nome,ativo").eq("ativo",true).order("nome"),
     db.from("listas").select("codigo,nome,setor_id,exige_previsao,ordem,ativo").order("ordem")]);
   const erro=rl.error||rp.error||rs.error||rli.error;
@@ -729,15 +736,15 @@ function checar(p,raw){
 function rTabela(){
   $("pLoja").textContent=nomeLoja(P.loja);
   $("pSub").textContent=P.editando?`✏️ Corrigindo o pedido de ${NOME_T(P.tipo)} enviado às ${hora(P.env?.finalizado_em)}`:`Pedido ${NOME_T(P.tipo)} · ${br(hoje())} · ${S.user.nome}`;
-  $("pBody").innerHTML=catalogo().map((p,i)=>{const c=checar(p,P.qtd[p.id]??"");
-    return `<tr id="r${i}" class="${c.c}" data-busca="${esc((p.descricao+" "+p.codigo).toLowerCase())}"><td><b>${esc(p.descricao)}</b><span class="chk" aria-hidden="true">✓</span><small>${esc(p.codigo)} · ${esc(un(p.gramatura).toUpperCase())}</small><div class="msg">${c.m}</div></td>
+  $("pBody").innerHTML=catalogo().map((p,i,arr)=>{const c=checar(p,P.qtd[p.id]??"");
+    return sepForn(P.tipo,p,arr[i-1],2,"grp")+`<tr id="r${i}" class="${c.c}" data-busca="${esc((p.descricao+" "+p.codigo+" "+(p.fornecedor_codigo||"")).toLowerCase())}"><td><b>${esc(p.descricao)}</b><span class="chk" aria-hidden="true">✓</span><small>${metaProd(p)}</small><div class="msg">${c.m}</div></td>
     <td class="num"><div class="stp"><button type="button" data-d="-1" data-i="${i}" aria-label="Diminuir ${esc(p.descricao)}">−</button><input id="q${i}" data-i="${i}" inputmode="decimal" autocomplete="off" value="${esc(P.qtd[p.id]??"")}" placeholder="0" aria-label="Quantidade de ${esc(p.descricao)}"><button type="button" data-d="1" data-i="${i}" aria-label="Aumentar ${esc(p.descricao)}">+</button></div></td></tr>`}).join("")
     ||'<tr><td colspan="2" class="small">Nenhum produto ativo neste tipo. Fale com o DEV.</td></tr>';
   $("prevBox").hidden=!pedeData(P.tipo);$("prevLbl").textContent=`📅 Quando o pedido de ${NOME_T(P.tipo)} vai chegar? (dia útil)`;$("prev").value=P.prev||"";$("prev").min=hoje();$("prevMsg").textContent="";
   $("rev").textContent=P.editando?"Revisar correção":"Revisar pedido";
   filtrar();contar(true);rSave();
 }
-function filtrar(){const q=$("busca").value.trim().toLowerCase();document.querySelectorAll("#pBody tr[data-busca]").forEach(tr=>tr.hidden=!!q&&!tr.dataset.busca.includes(q))}
+function filtrar(){const q=$("busca").value.trim().toLowerCase();document.querySelectorAll("#pBody tr[data-busca]").forEach(tr=>tr.hidden=!!q&&!tr.dataset.busca.includes(q));document.querySelectorAll("#pBody tr.grp").forEach(tr=>tr.hidden=!!q)}
 $("busca").oninput=filtrar;
 function linha(i){const p=catalogo()[i],k=checar(p,P.qtd[p.id]??""),tr=$("r"+i);tr.className=k.c;tr.querySelector(".msg").textContent=k.m}
 function contar(silencioso){
@@ -952,7 +959,8 @@ function rCentral(){
     const dt=r.dia&&r.dia!==C.fim?`<em class="dt">pedido de ${curta(r.dia)}</em>`:"";
     const nv=r.rasc?`<em class="dt" title="A loja começou um pedido mais novo e ainda não enviou">✏️ preenchendo ${curta(r.rasc.data)}</em>`:"";
     return `<th class="lh s-${r.st}"><b>${esc(l.codigo)}</b>${esc(l.nome)}<span>${r.st==="conflito"?r.grupo.length+" PEDIDOS":ST[r.st]}</span>${chega}${dt}${nv}${b}</th>`}).join("")}<th class="tot">Total</th></tr></thead>`;
-  const body=cat.map((p,i)=>ocu.has(kProd(p.codigo,p.descricao))?"":`<tr><td class="it"><b>${esc(p.descricao)}</b><div class="small">${esc(p.codigo)} · ${esc(un(p.gramatura).toUpperCase())}${edita?`<button type="button" class="ocu" data-o="${i}" title="Some da Central e da impressão. Não apaga dos pedidos.">Ocultar</button>`:""}</div></td>${ls.map(l=>{
+  const vis_=cat.filter(p=>!ocu.has(kProd(p.codigo,p.descricao)));
+  const body=cat.map((p,i)=>ocu.has(kProd(p.codigo,p.descricao))?"":sepForn(t,p,vis_[vis_.indexOf(p)-1],ls.length+2,"grp")+`<tr><td class="it"><b>${esc(p.descricao)}</b><div class="small">${metaProd(p)}${edita?`<button type="button" class="ocu" data-o="${i}" title="Some da Central e da impressão. Não apaga dos pedidos.">Ocultar</button>`:""}</div></td>${ls.map(l=>{
       const r=R[l.id];
       if(r.st==="pendente")return '<td class="c na">—</td>';
       if(r.st==="conflito")return '<td class="c na" title="Escolha o pedido oficial">⚠</td>';
@@ -1056,8 +1064,8 @@ function rFolha(){
       return `<th><span class="cod">${esc(l.codigo)}</span><span class="nm">${esc(l.nome)}</span>${conta(r)
         ?`<span class="dt ${ant(l)?"ant":""}">${ant(l)?"◆ ":""}${curta(r.dia)}</span>${pedeData(t)&&r.ped.previsao_chegada?`<span class="dt">chega ${curta(r.ped.previsao_chegada)}</span>`:""}`
         :'<span class="sem">SEM PEDIDO</span>'}</th>`}).join("")}<th class="tt">TOTAL</th></tr></thead>
-    <tbody>${linhas.map(({p,tot})=>`<tr><td class="n"><b>${esc(p.descricao)}</b><span>${esc(p.codigo)} · ${esc(un(p.gramatura).toUpperCase())}</span></td>${ls.map(l=>{const r=R[l.id];
-      if(!conta(r))return '<td class="x"></td>';const v=qtdDe(r.ped,p);return `<td class="q">${v?fq(v)+(C.dados.altSet.has(r.ped.id+"|"+kProd(p.codigo,p.descricao))?"*":""):""}</td>`}).join("")}<td class="q tt">${tot?fq(tot):"–"} <small>${esc(un(p.gramatura))}</small></td></tr>`).join("")}</tbody>
+    <tbody>${linhas.map(({p,tot},k)=>sepForn(t,p,linhas[k-1]?.p,ls.length+2,"fg")+`<tr><td class="n"><b>${esc(p.descricao)}</b><span>${metaProd(p)}</span></td>${ls.map(l=>{const r=R[l.id];
+      if(!conta(r))return '<td class="x"></td>';const v=qtdDe(r.ped,p);return `<td class="q">${v?fq(v)+(C.dados.altSet.has(r.ped.id+"|"+kProd(p.codigo,p.descricao))?"*":""):""}</td>`}).join("")}<td class="q tt">${tot?fq(tot):"–"}${un(p.gramatura).length<=4?` <small>${esc(un(p.gramatura))}</small>`:""}</td></tr>`).join("")}</tbody>
     <tfoot><tr><th class="n">ITENS POR LOJA</th>${ls.map(l=>{const r=R[l.id];return `<th>${conta(r)?linhas.filter(({p})=>qtdDe(r.ped,p)>0).length:"–"}</th>`}).join("")}<th class="tt">${linhas.filter(x=>x.tot>0).length}</th></tr></tfoot>
     </table>
     <div class="fleg"><span>${legenda}</span><span>Central de Pedidos BDC</span></div>
@@ -1134,7 +1142,7 @@ function linhasCatalogo(tipo,itens){
   const cat=(S.produtos[tipo]||[]).map(p=>({p,i:porChave.get(kProd(p.codigo,p.descricao))}));
   const noCat=new Set(cat.map(x=>kProd(x.p.codigo,x.p.descricao)));
   (itens||[]).forEach(i=>{if(!noCat.has(kProd(i.codigo,i.descricao))&&(+i.quantidade>0||+i.quantidade_original>0))cat.push({p:{codigo:i.codigo,descricao:i.descricao,gramatura:i.gramatura,foraCatalogo:true},i})});
-  return cat.sort((a,b)=>a.p.descricao.localeCompare(b.p.descricao));
+  return cat;
 }
 async function abrirDetalheHist(pid){
   const [rp,ra]=await Promise.all([
@@ -1282,28 +1290,53 @@ $("dReativar").onclick=()=>{
 };
 async function carregarProdutosDev(){
   $("pdTipo").innerHTML=opcoesListas(Dv.filtro??"",true);
-  const {data,error}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo").order("tipo").order("descricao");
+  const {data,error}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo").order("tipo").order("descricao");
   if(error)return toast(msg(error));Dv.produtos=data||[];rProdutosDev();
 }
 function rProdutosDev(){
   const q=$("pdBusca").value.trim().toLowerCase(),t=$("pdTipo").value;Dv.filtro=t;
-  const lista=Dv.produtos.filter(p=>(!t||p.tipo===t)&&(!q||(p.codigo+" "+p.descricao).toLowerCase().includes(q)));
-  $("pdTab").tBodies[0].innerHTML=lista.map(p=>`<tr><td><b>${esc(p.descricao)}</b><div class="small">${esc(p.codigo)}</div></td><td>${esc(SETORES.find(x=>x.id===listaDe(p.tipo)?.setor_id)?.nome||"")} · ${esc(NOME_T(p.tipo))}</td><td>${esc(un(p.gramatura))}</td><td><span class="pill ${p.ativo?"s-finalizado":"s-pendente"}">${p.ativo?"ativo":"inativo"}</span></td>
+  const lista=Dv.produtos.filter(p=>(!t||p.tipo===t)&&(!q||(p.codigo+" "+p.descricao+" "+(p.fornecedor_codigo||"")).toLowerCase().includes(q))).sort((a,b)=>a.tipo.localeCompare(b.tipo)||ordemProd(a,b));
+  $("pdTab").tBodies[0].innerHTML=lista.map(p=>`<tr><td><b>${esc(p.descricao)}</b><div class="small">${p.fornecedor_codigo?"Forn. "+esc(p.fornecedor_codigo)+" · ":""}${esc(p.codigo)}</div></td><td>${esc(SETORES.find(x=>x.id===listaDe(p.tipo)?.setor_id)?.nome||"")} · ${esc(NOME_T(p.tipo))}</td><td>${esc(un(p.gramatura))}</td><td><span class="pill ${p.ativo?"s-finalizado":"s-pendente"}">${p.ativo?"ativo":"inativo"}</span></td>
     <td class="num"><button class="btn" data-ed="${p.id}">Editar</button> <button class="btn" data-at="${p.id}">${p.ativo?"Desativar":"Ativar"}</button></td></tr>`).join("")||'<tr><td colspan="5" class="small">Nenhum produto.</td></tr>';
 }
 $("pdBusca").oninput=rProdutosDev;$("pdTipo").onchange=rProdutosDev;
 function formProduto(p){
-  modal(p?"Editar produto":"Novo produto",`<label class="f" for="fpCod">Código</label><input id="fpCod" value="${esc(p?.codigo||"")}">
+  modal(p?"Editar produto":"Novo produto",`<label class="f" for="fpForn">Código do fornecedor (opcional)</label><input id="fpForn" value="${esc(p?.fornecedor_codigo||"")}" placeholder="Ex.: 2064">
+    <label class="f" for="fpCod" style="margin-top:10px">Código do produto</label><input id="fpCod" value="${esc(p?.codigo||"")}">
     <label class="f" for="fpDesc" style="margin-top:10px">Descrição</label><input id="fpDesc" value="${esc(p?.descricao||"")}">
-    <label class="f" for="fpGr" style="margin-top:10px">Unidade</label><input id="fpGr" list="fpGrL" value="${esc(p?.gramatura||"QUILOGRAMA")}"><datalist id="fpGrL"><option value="QUILOGRAMA"><option value="UNIDADE"><option value="500G"><option value="250G"></datalist>
+    <label class="f" for="fpGr" style="margin-top:10px">Unidade</label><input id="fpGr" list="fpGrL" value="${esc(p?.gramatura||"QUILOGRAMA")}"><datalist id="fpGrL"><option value="QUILOGRAMA"><option value="UNIDADE"><option value="CX"><option value="FD"><option value="PCT"><option value="LATA"><option value="500G"><option value="250G"></datalist>
     <label class="f" for="fpTipo" style="margin-top:10px">Lista</label><select id="fpTipo">${opcoesListas(p?.tipo||Dv.filtro||TIPOS_SETOR()[0])}</select>`,
     [{t:"Cancelar"},{t:"Salvar",c:"pri",valida:()=>{if(!$("fpCod").value.trim()||!$("fpDesc").value.trim()||!$("fpGr").value.trim()){toast("Preencha código, descrição e unidade.");return false}},
-      f:async()=>{const v={codigo:$("fpCod").value.trim(),descricao:$("fpDesc").value.trim().toUpperCase(),gramatura:$("fpGr").value.trim().toUpperCase(),tipo:$("fpTipo").value};
+      f:async()=>{const v={codigo:$("fpCod").value.trim(),descricao:$("fpDesc").value.trim().toUpperCase(),gramatura:$("fpGr").value.trim().toUpperCase(),tipo:$("fpTipo").value,fornecedor_codigo:$("fpForn").value.trim()||null};
         const r=p?await db.from("produtos").update(v).eq("id",p.id):await db.from("produtos").insert({...v,ativo:true,setor_id:listaDe(v.tipo)?.setor_id});
         if(r.error)throw r.error;toast("Produto salvo.");await recarregarCatalogo();carregarProdutosDev()}}]);
 }
-async function recarregarCatalogo(){const {data}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo").eq("ativo",true).order("descricao");if(data)agruparProdutos(data)}
+async function recarregarCatalogo(){const {data}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo").eq("ativo",true).order("descricao");if(data)agruparProdutos(data)}
 $("pdNovo").onclick=()=>formProduto(null);
+/* colar da planilha: colunas Fornecedor | Código | Descrição | Unidade (A até D) */
+function lerPlanilha(txt){
+  const out=[];let forn="";
+  txt.split(/\r?\n/).forEach(l=>{if(!l.trim())return;let c=l.split("\t").map(x=>x.replace(/\s+/g," ").trim());
+    if(c.length<3)c=l.split(/;/).map(x=>x.replace(/\s+/g," ").trim());
+    let f,cod,desc,unid;
+    if(c.length>=4)[f,cod,desc,unid]=c;else[cod,desc,unid]=c;
+    if(f)forn=f;
+    if(!cod||!/\d/.test(cod)||!desc)return;
+    out.push({fornecedor_codigo:forn||null,codigo:cod,descricao:desc.toUpperCase(),gramatura:(unid||"UNIDADE").toUpperCase()});
+  });
+  return out;
+}
+$("pdColar").onclick=()=>{
+  modal("Colar da planilha",`<label class="f" for="cpLista">Lista que vai receber os produtos</label><select id="cpLista">${opcoesListas(Dv.filtro||TIPOS_SETOR()[0])}</select>
+    <p class="small">No Excel, selecione as colunas <b>Fornecedor, Código, Descrição e Unidade</b> (A até D), copie e cole abaixo. Linhas sem código são puladas; fornecedor em branco repete o de cima. Produto que já existe na lista é atualizado.</p>
+    <textarea id="cpTxt" rows="8" style="width:100%;font:14px/1.4 ui-monospace,monospace;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)" placeholder="2064	84900	CREME CULINÁRIO	CX"></textarea>
+    <p class="small" id="cpPrev"></p>`,
+    [{t:"Cancelar"},{t:"Importar",c:"pri",valida:()=>{if(!lerPlanilha($("cpTxt").value).length){toast("Nenhuma linha com código encontrada.");return false}},
+      f:async()=>{const t=$("cpLista").value,rows=lerPlanilha($("cpTxt").value).map(r=>({...r,tipo:t,ativo:true,setor_id:listaDe(t)?.setor_id}));
+        const {error}=await db.from("produtos").upsert(rows,{onConflict:"codigo,descricao,tipo"});if(error)throw error;
+        toast(`${rows.length} produtos importados em ${NOME_T(t)}.`);Dv.filtro=t;await recarregarCatalogo();carregarProdutosDev()}}]);
+  $("cpTxt").oninput=()=>{const r=lerPlanilha($("cpTxt").value);$("cpPrev").textContent=r.length?`${r.length} produtos encontrados · ${new Set(r.map(x=>x.fornecedor_codigo).filter(Boolean)).size} fornecedores · primeiro: ${r[0].descricao}`:""};
+};
 $("pdTab").addEventListener("click",async e=>{
   const ed=e.target.closest("[data-ed]");if(ed)return formProduto(Dv.produtos.find(p=>p.id===ed.dataset.ed));
   const at=e.target.closest("[data-at]");if(!at)return;const p=Dv.produtos.find(x=>x.id===at.dataset.at);
