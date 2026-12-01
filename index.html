@@ -235,6 +235,13 @@ footer ul{columns:3 220px;padding-left:18px;margin:6px 0 0}
 .btn.warn{border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
 .ped tr.grp td,.mx tr.grp td{background:color-mix(in srgb,var(--blue) 12%,var(--card));color:var(--blue);font-weight:800;font-size:13px;padding:6px 12px;letter-spacing:.01em}
 .ftab tr.fg td{background:#cfcfcf!important;font-weight:900;text-align:left;font-size:.78em;padding:.12em .4em;border-top:1.5px solid #000}
+.dias{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.dias button{min-height:38px;min-width:52px;padding:4px 10px;border-radius:20px;border:1.5px solid var(--line);background:var(--card);font-weight:700;font-size:14px;cursor:pointer}
+.dias button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.dias.dev label{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:20px;font-weight:600;cursor:pointer}
+.dias.dev input{width:18px;height:18px;accent-color:var(--blue)}
+.diaq{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:10px;font-size:11px;font-weight:800;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+.ftab .dd{display:block;font-size:.6em;font-weight:900;letter-spacing:.03em}
 .hdet tr.clicavel{cursor:pointer}.hdet tr.clicavel:hover td{background:var(--soft)}
 #p3 .enviados .linha-nao-pedido td{opacity:.85}
 .du{padding:14px}
@@ -533,6 +540,10 @@ const ehDev=()=>perfil()==="DEV";
 const setorFixo=()=>["OPERADOR","COMPRADOR"].includes(perfil())&&!!S.user?.setor_id;
 const setorAtual=()=>SETORES.find(x=>x.id===S.setor);
 const TIPOS_SETOR=()=>LISTAS.filter(l=>l.ativo&&l.setor_id===S.setor).sort(ordemL).map(l=>l.codigo);
+const DIAS=[["SEG","Seg"],["TER","Ter"],["QUA","Qua"],["QUI","Qui"],["SEX","Sex"],["SAB","Sáb"],["DOM","Dom"]];
+const nomeDia=d=>(DIAS.find(x=>x[0]===d)||[,d||""])[1];
+const temDias=p=>Array.isArray(p.dias_entrega)&&p.dias_entrega.length>0;
+const diaTxt=d=>d?` <span class="diaq">${esc(nomeDia(d))}</span>`:"";
 const ordemProd=(a,b)=>(a.fornecedor_codigo||"~").localeCompare(b.fornecedor_codigo||"~","pt",{numeric:true})||a.descricao.localeCompare(b.descricao);
 function agruparProdutos(lista_){S.produtos={};lista_.forEach(p=>(S.produtos[p.tipo]??=[]).push(p));Object.values(S.produtos).forEach(a=>a.sort(ordemProd))}
 const temForn=t=>(S.produtos[t]||[]).some(p=>p.fornecedor_codigo);
@@ -560,7 +571,7 @@ async function carregarUsuario(uid){
   S.user=data;
   const [rl,rp,rs,rli]=await Promise.all([
     db.from("lojas").select("id,codigo,nome").eq("ativo",true).order("codigo"),
-    db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo").eq("ativo",true).order("descricao"),
+    db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo,dias_entrega").eq("ativo",true).order("descricao"),
     db.from("setores").select("id,codigo,nome,ativo").eq("ativo",true).order("nome"),
     db.from("listas").select("codigo,nome,setor_id,exige_previsao,ordem,ativo").order("ordem")]);
   const erro=rl.error||rp.error||rs.error||rli.error;
@@ -710,7 +721,7 @@ function confirmarLoja(){
 async function iniciar(){
   const {data:id,error}=await db.rpc("iniciar_pedido_rascunho_operador",{p_loja_id:P.loja.id,p_tipo:P.tipo,p_data:hoje(),p_observacao:null});
   if(error)return toast("Não foi possível começar o pedido: "+msg(error));
-  P.pedidoId=id;P.editando=false;P.qtd={};P.prev="";P.marco=0;
+  P.pedidoId=id;P.editando=false;P.qtd={};P.prev="";P.marco=0;P.dia=guarda.get("dias_"+id,{});
   const [ri,rp,rm]=await Promise.all([
     db.from("itens_pedido").select("codigo,descricao,quantidade").eq("pedido_id",id),
     db.from("pedidos").select("previsao_chegada").eq("id",id).single(),
@@ -729,6 +740,7 @@ function checar(p,raw){
   if(n===null||n<0)return {c:"err",m:"Número inválido"};
   if(ehUnidade(p.gramatura)&&!Number.isInteger(n))return {c:"err",m:"Vendido por unidade: use número inteiro"};
   if(n>9999)return {c:"err",m:"Quantidade alta demais. Confira."};
+  if(temDias(p)&&!(P.dia||{})[p.id])return {c:"err fill",m:"Escolha o dia de entrega"};
   const m=P.medias[kProd(p.codigo,p.descricao)];
   if(m&&n>3*m&&n-m>=5)return {c:"wrn fill",m:"Muito acima do normal desta loja. Confira o estoque."};
   return {c:"fill",m:""};
@@ -737,7 +749,7 @@ function rTabela(){
   $("pLoja").textContent=nomeLoja(P.loja);
   $("pSub").textContent=P.editando?`✏️ Corrigindo o pedido de ${NOME_T(P.tipo)} enviado às ${hora(P.env?.finalizado_em)}`:`Pedido ${NOME_T(P.tipo)} · ${br(hoje())} · ${S.user.nome}`;
   $("pBody").innerHTML=catalogo().map((p,i,arr)=>{const c=checar(p,P.qtd[p.id]??"");
-    return sepForn(P.tipo,p,arr[i-1],2,"grp")+`<tr id="r${i}" class="${c.c}" data-busca="${esc((p.descricao+" "+p.codigo+" "+(p.fornecedor_codigo||"")).toLowerCase())}"><td><b>${esc(p.descricao)}</b><span class="chk" aria-hidden="true">✓</span><small>${metaProd(p)}</small><div class="msg">${c.m}</div></td>
+    return sepForn(P.tipo,p,arr[i-1],2,"grp")+`<tr id="r${i}" class="${c.c}" data-busca="${esc((p.descricao+" "+p.codigo+" "+(p.fornecedor_codigo||"")).toLowerCase())}"><td><b>${esc(p.descricao)}</b><span class="chk" aria-hidden="true">✓</span><small>${metaProd(p)}</small>${temDias(p)?`<div class="dias" role="group" aria-label="Dia de entrega de ${esc(p.descricao)}">${p.dias_entrega.map(d=>`<button type="button" data-dia="${esc(d)}" data-i="${i}" aria-pressed="${(P.dia||{})[p.id]===d}">${esc(nomeDia(d))}</button>`).join("")}</div>`:""}<div class="msg">${c.m}</div></td>
     <td class="num"><div class="stp"><button type="button" data-d="-1" data-i="${i}" aria-label="Diminuir ${esc(p.descricao)}">−</button><input id="q${i}" data-i="${i}" inputmode="decimal" autocomplete="off" value="${esc(P.qtd[p.id]??"")}" placeholder="0" aria-label="Quantidade de ${esc(p.descricao)}"><button type="button" data-d="1" data-i="${i}" aria-label="Aumentar ${esc(p.descricao)}">+</button></div></td></tr>`}).join("")
     ||'<tr><td colspan="2" class="small">Nenhum produto ativo neste tipo. Fale com o DEV.</td></tr>';
   $("prevBox").hidden=!pedeData(P.tipo);$("prevLbl").textContent=`📅 Quando o pedido de ${NOME_T(P.tipo)} vai chegar? (dia útil)`;$("prev").value=P.prev||"";$("prev").min=hoje();$("prevMsg").textContent="";
@@ -749,7 +761,7 @@ $("busca").oninput=filtrar;
 function linha(i){const p=catalogo()[i],k=checar(p,P.qtd[p.id]??""),tr=$("r"+i);tr.className=k.c;tr.querySelector(".msg").textContent=k.m}
 function contar(silencioso){
   const cat=catalogo();let n=0,e=0,w=0;
-  cat.forEach(p=>{const k=checar(p,P.qtd[p.id]??"");if(k.c.includes("fill"))n++;if(k.c==="err")e++;if(k.c.includes("wrn"))w++});
+  cat.forEach(p=>{const k=checar(p,P.qtd[p.id]??"");if(k.c.includes("fill"))n++;if(k.c.split(" ").includes("err"))e++;if(k.c.includes("wrn"))w++});
   const pct=cat.length?n/cat.length:0;
   $("cnt").textContent=n;$("cntSub").textContent=`de ${cat.length} produtos`+(e?` · ${e} com erro`:"")+(w?` · ${w} para conferir`:"");
   $("ringFg").style.strokeDashoffset=326.7*(1-pct);$("ringTxt").textContent=Math.round(pct*100)+"%";
@@ -791,6 +803,12 @@ $("pBody").addEventListener("input",e=>{
   P.qtd[p.id]=e.target.value;linha(i);contar();agendar(p);
 });
 $("pBody").addEventListener("click",e=>{
+  const dd=e.target.closest("button[data-dia]");
+  if(dd){const i=dd.dataset.i,p=catalogo()[i];P.dia=P.dia||{};P.dia[p.id]=P.dia[p.id]===dd.dataset.dia?"":dd.dataset.dia;
+    if(P.pedidoId&&!P.editando)guarda.set("dias_"+P.pedidoId,P.dia);
+    $("r"+i).querySelectorAll("button[data-dia]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.dia===P.dia[p.id])));
+    if(!parse(P.qtd[p.id])){P.qtd[p.id]="";}
+    vib();linha(i);contar();return}
   const b=e.target.closest("button[data-d]");if(!b)return;
   const i=b.dataset.i,p=catalogo()[i],n=Math.max(0,Math.round(((parse(P.qtd[p.id])||0)+Number(b.dataset.d))*100)/100);
   P.qtd[p.id]=n?fq(n):"";$("q"+i).value=P.qtd[p.id];vib();linha(i);contar();agendar(p);
@@ -813,7 +831,7 @@ function festa(){
 }
 function revisar(){
   const {n,e}=contar(true);
-  if(e){toast("Corrija as quantidades marcadas em vermelho.");document.querySelector("#pBody tr.err input")?.focus();return}
+  if(e){toast("Corrija os produtos marcados em vermelho.");document.querySelector("#pBody tr.err input")?.focus();return}
   if(!n){toast("Digite a quantidade de pelo menos um produto.");return}
   if(pedeData(P.tipo)){const d=P.prev,dw=d?new Date(d+"T12:00").getDay():-1;
     const m=!d?"Informe quando o pedido vai chegar.":d<hoje()?"A chegada não pode ser antes de hoje.":(dw===0||dw===6)?"Escolha um dia útil (segunda a sexta).":"";
@@ -824,7 +842,7 @@ function revisar(){
     `<div class="small">Loja</div><div class="lojabig">${esc(nomeLoja(P.loja))}</div>
      <p class="small">${NOME_T(P.tipo)} · ${br(hoje())}${pedeData(P.tipo)?" · chegada "+br(P.prev):""}</p>
      <div class="scroll"><table><thead><tr><th>Produto</th><th class="num">Qtd</th></tr></thead><tbody>
-     ${itens.map(x=>`<tr><td>${esc(x.p.descricao)}${checar(x.p,P.qtd[x.p.id]).c.includes("wrn")?' <span class="pill s-andamento">conferir</span>':""}</td><td class="num"><b>${fq(x.n)}</b> ${esc(un(x.p.gramatura))}</td></tr>`).join("")}</tbody></table></div>
+     ${itens.map(x=>`<tr><td>${esc(x.p.descricao)}${checar(x.p,P.qtd[x.p.id]).c.includes("wrn")?' <span class="pill s-andamento">conferir</span>':""}</td><td class="num"><b>${fq(x.n)}</b> ${esc(un(x.p.gramatura))}${diaTxt((P.dia||{})[x.p.id])}</td></tr>`).join("")}</tbody></table></div>
      ${altos.length?`<label class="switch"><input type="checkbox" id="okAlto"> Conferi o estoque ${altos.length===1?"deste item":"destes "+altos.length+" itens"} marcados</label>`:""}`,
     [{t:"Voltar e corrigir"},{t:ed?"Reenviar pedido":"Enviar pedido",c:"ok",
       valida:()=>{if(altos.length&&!$("okAlto").checked){toast("Marque que conferiu os itens marcados.");return false}},
@@ -834,7 +852,7 @@ $("rev").onclick=revisar;
 async function enviar(itens){
   const bt=$("rev");bt.disabled=true;bt.textContent="Enviando…";
   clearTimeout(tSave);pendentes.clear();falhou=false;
-  const {data,error}=await db.rpc("bdc_enviar_pedido",{p_pedido_id:P.pedidoId,p_itens:itens.map(x=>({produto_id:x.p.id,quantidade:x.n})),p_previsao:pedeData(P.tipo)?P.prev:null,p_observacao:null});
+  const {data,error}=await db.rpc("bdc_enviar_pedido",{p_pedido_id:P.pedidoId,p_itens:itens.map(x=>({produto_id:x.p.id,quantidade:x.n,dia:temDias(x.p)?(P.dia||{})[x.p.id]||null:null})),p_previsao:pedeData(P.tipo)?P.prev:null,p_observacao:null});
   bt.disabled=false;bt.textContent=P.editando?"Revisar correção":"Revisar pedido";
   if(error){modal("Pedido não enviado",`<p>${esc(msg(error))}</p><p class="small">Nada foi perdido: as quantidades continuam na tela.</p>`,[{t:"Entendi",c:"pri"}]);return}
   const corr=P.editando;P.editando=false;
@@ -842,7 +860,7 @@ async function enviar(itens){
 }
 async function abrirEnviado(id,o={}){
   const [rp,ra,rpos]=await Promise.all([
-    db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,previsao_chegada,loja_id,itens_pedido(produto_id,codigo,descricao,gramatura,quantidade)").eq("id",id).single(),
+    db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,previsao_chegada,loja_id,itens_pedido(produto_id,codigo,descricao,gramatura,quantidade,dia_entrega)").eq("id",id).single(),
     db.from("alteracoes_pedido").select("acao,criado_em").eq("pedido_id",id),
     db.rpc("bdc_posicao_envio",{p_pedido_id:id})]);
   if(rp.error)return toast("Não foi possível abrir o pedido: "+msg(rp.error));
@@ -868,13 +886,14 @@ function rFim(){
   $("editar").hidden=!!trava;
   const linhas=linhasCatalogo(e.tipo,e.itens_pedido),faltam=linhas.filter(x=>!(x.i&&+x.i.quantidade>0)).length;
   $("fResumo").textContent=`Pedido completo: ${its.length} de ${linhas.length} produtos pedidos`+(faltam&&!trava?" · confira se não esqueceu nada":"");
-  $("fBody").innerHTML=linhas.map(({p:pr,i})=>{const q=i?+i.quantidade:0;return `<tr class="${q>0?"":"linha-nao-pedido"}"><td>${esc(pr.descricao)}</td><td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}`:'<span class="nao-pedido-badge">não pediu</span>'}</td></tr>`}).join("");
+  $("fBody").innerHTML=linhas.map(({p:pr,i})=>{const q=i?+i.quantidade:0;return `<tr class="${q>0?"":"linha-nao-pedido"}"><td>${esc(pr.descricao)}</td><td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}${diaTxt(i.dia_entrega)}`:'<span class="nao-pedido-badge">não pediu</span>'}</td></tr>`}).join("");
   document.querySelector("#p3 details.enviados").open=true;
 }
 $("editar").onclick=()=>{
   const e=P.env;P.qtd={};
   const porChave=new Map(catalogo().map(p=>[kProd(p.codigo,p.descricao),p.id]));
   (e.itens_pedido||[]).forEach(i=>{const pid=i.produto_id&&catalogo().some(p=>p.id===i.produto_id)?i.produto_id:porChave.get(kProd(i.codigo,i.descricao));if(pid)P.qtd[pid]=fq(i.quantidade)});
+  P.dia={};(e.itens_pedido||[]).forEach(i=>{const pid=i.produto_id&&catalogo().some(p=>p.id===i.produto_id)?i.produto_id:porChave.get(kProd(i.codigo,i.descricao));if(pid&&i.dia_entrega)P.dia[pid]=i.dia_entrega});
   P.prev=e.previsao_chegada||"";P.editando=true;P.marco=3;
   db.rpc("bdc_media_loja",{p_loja_id:P.loja.id,p_tipo:P.tipo}).then(r=>{P.medias={};(r.data||[]).forEach(m=>P.medias[kProd(m.codigo,m.descricao)]=+m.media)});
   P.etapa=2;$("busca").value="";rota();scrollTo({top:0});toast("Pode corrigir. Depois é só reenviar.");
@@ -900,7 +919,7 @@ async function carregarCentral(){
   $("cSub").textContent="Carregando…";
   try{
     const [peds,resumo,sel,ocu,col]=await Promise.all([
-      todas(()=>db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,criado_em,previsao_chegada,loja_id,usuario_id,itens_pedido(id,codigo,descricao,gramatura,quantidade)").eq("tipo",t).gte("data",C.ini).lte("data",C.fim).order("data",{ascending:false}).order("criado_em",{ascending:false}).order("id")),
+      todas(()=>db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,criado_em,previsao_chegada,loja_id,usuario_id,itens_pedido(id,codigo,descricao,gramatura,quantidade,dia_entrega)").eq("tipo",t).gte("data",C.ini).lte("data",C.fim).order("data",{ascending:false}).order("criado_em",{ascending:false}).order("id")),
       todas(()=>db.from("pedidos").select("id,data,tipo,status_operacional,loja_id,criado_em").in("tipo",TIPOS_SETOR()).gte("data",C.ini).lte("data",C.fim).order("id")),
       db.from("pedidos_selecao_comprador").select("loja_id,data,tipo,pedido_id").eq("tipo",t).gte("data",C.ini).lte("data",C.fim),
       db.from("itens_ocultos_recebimento").select("id,codigo,descricao").eq("tipo",t),
@@ -938,6 +957,7 @@ function resolver(peds,selMap){
   });
   return R;
 }
+const diaDe=(ped,p)=>(ped?.itens_pedido||[]).find(i=>kProd(i.codigo,i.descricao)===kProd(p.codigo,p.descricao))?.dia_entrega||"";
 const qtdDe=(ped,p)=>{const i=(ped?.itens_pedido||[]).find(i=>kProd(i.codigo,i.descricao)===kProd(p.codigo,p.descricao));return i?+i.quantidade:0};
 const conta=r=>!!r.ped;
 function totalProd(p,R,lojas){return lojas.reduce((s,l)=>s+(conta(R[l.id])?qtdDe(R[l.id].ped,p):0),0)}
@@ -965,7 +985,7 @@ function rCentral(){
       if(r.st==="pendente")return '<td class="c na">—</td>';
       if(r.st==="conflito")return '<td class="c na" title="Escolha o pedido oficial">⚠</td>';
       const v=qtdDe(r.ped,p),alt=D.altSet.has(r.ped.id+"|"+kProd(p.codigo,p.descricao));
-      return `<td class="c ${alt?"alt":""} ${r.st==="conferido"?"lock":""}" data-l="${l.id}" data-i="${i}">${v?fq(v):'<span class="small">0</span>'}</td>`}).join("")}<td class="tot">${fq(totalProd(p,R,ls))}</td></tr>`).join("");
+      return `<td class="c ${alt?"alt":""} ${r.st==="conferido"?"lock":""}" data-l="${l.id}" data-i="${i}">${v?fq(v)+diaTxt(diaDe(r.ped,p)):'<span class="small">0</span>'}</td>`}).join("")}<td class="tot">${fq(totalProd(p,R,ls))}</td></tr>`).join("");
   $("mx").innerHTML=head+"<tbody>"+(body||`<tr><td class="small" colspan="${ls.length+2}">Nenhum produto ativo neste tipo.</td></tr>`)+"</tbody>";
   rOcultos();
   $("cRodape").textContent=edita?"Toque numa quantidade para ajustar. Toda alteração pede motivo e fica na auditoria (marca amarela).":"Visualização somente leitura.";
@@ -1065,7 +1085,7 @@ function rFolha(){
         ?`<span class="dt ${ant(l)?"ant":""}">${ant(l)?"◆ ":""}${curta(r.dia)}</span>${pedeData(t)&&r.ped.previsao_chegada?`<span class="dt">chega ${curta(r.ped.previsao_chegada)}</span>`:""}`
         :'<span class="sem">SEM PEDIDO</span>'}</th>`}).join("")}<th class="tt">TOTAL</th></tr></thead>
     <tbody>${linhas.map(({p,tot},k)=>sepForn(t,p,linhas[k-1]?.p,ls.length+2,"fg")+`<tr><td class="n"><b>${esc(p.descricao)}</b><span>${metaProd(p)}</span></td>${ls.map(l=>{const r=R[l.id];
-      if(!conta(r))return '<td class="x"></td>';const v=qtdDe(r.ped,p);return `<td class="q">${v?fq(v)+(C.dados.altSet.has(r.ped.id+"|"+kProd(p.codigo,p.descricao))?"*":""):""}</td>`}).join("")}<td class="q tt">${tot?fq(tot):"–"}${un(p.gramatura).length<=4?` <small>${esc(un(p.gramatura))}</small>`:""}</td></tr>`).join("")}</tbody>
+      if(!conta(r))return '<td class="x"></td>';const v=qtdDe(r.ped,p);const dia=v?diaDe(r.ped,p):"";return `<td class="q">${v?fq(v)+(C.dados.altSet.has(r.ped.id+"|"+kProd(p.codigo,p.descricao))?"*":"")+(dia?`<span class="dd">${esc(nomeDia(dia).toUpperCase())}</span>`:""):""}</td>`}).join("")}<td class="q tt">${tot?fq(tot):"–"}${un(p.gramatura).length<=4?` <small>${esc(un(p.gramatura))}</small>`:""}</td></tr>`).join("")}</tbody>
     <tfoot><tr><th class="n">ITENS POR LOJA</th>${ls.map(l=>{const r=R[l.id];return `<th>${conta(r)?linhas.filter(({p})=>qtdDe(r.ped,p)>0).length:"–"}</th>`}).join("")}<th class="tt">${linhas.filter(x=>x.tot>0).length}</th></tr></tfoot>
     </table>
     <div class="fleg"><span>${legenda}</span><span>Central de Pedidos BDC</span></div>
@@ -1146,7 +1166,7 @@ function linhasCatalogo(tipo,itens){
 }
 async function abrirDetalheHist(pid){
   const [rp,ra]=await Promise.all([
-    db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,conferido_em,previsao_chegada,loja_id,usuario_id,observacao,itens_pedido(id,codigo,descricao,gramatura,quantidade,quantidade_original)").eq("id",pid).single(),
+    db.from("pedidos").select("id,data,tipo,status_operacional,finalizado_em,conferido_em,previsao_chegada,loja_id,usuario_id,observacao,itens_pedido(id,codigo,descricao,gramatura,quantidade,quantidade_original,dia_entrega)").eq("id",pid).single(),
     db.from("alteracoes_pedido").select("codigo,descricao,acao,observacao,perfil_responsavel,criado_em").eq("pedido_id",pid).order("criado_em")]);
   if(rp.error)return toast(msg(rp.error));
   const p=rp.data,l=S.lojas.find(x=>x.id===p.loja_id),alts=ra.data||[];
@@ -1164,7 +1184,7 @@ async function abrirDetalheHist(pid){
     <div class="scroll"><table class="hdet"><thead><tr><th>Produto</th><th class="num">Quantidade</th></tr></thead><tbody>
     ${linhas.map(({p:pr,i},n)=>{const k=kProd(pr.codigo,pr.descricao),a=altDe(k),q=i?+i.quantidade:0;
       return `<tr class="${q>0?"":"linha-nao-pedido"} ${edita?"clicavel":""}" ${edita?`data-hi="${n}"`:""}><td>${esc(pr.descricao)}${pr.foraCatalogo?' <span class="small">(fora do catálogo)</span>':""}${a.map(x=>`<div class="small" style="color:var(--amb)">${{ALTEROU:"✏️",INCLUIU:"➕",EXCLUIU:"🗑️"}[x.acao]||"•"} ${esc(x.observacao||x.acao)}</div>`).join("")}</td>
-        <td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}`:`<span class="nao-pedido-badge">${i?"excluído":"não pediu"}</span>`}</td></tr>`}).join("")||'<tr><td colspan="2" class="small">Sem produtos.</td></tr>'}
+        <td class="num">${q>0?`<b>${fq(q)}</b> ${esc(un(pr.gramatura))}${diaTxt(i.dia_entrega)}`:`<span class="nao-pedido-badge">${i?"excluído":"não pediu"}</span>`}</td></tr>`}).join("")||'<tr><td colspan="2" class="small">Sem produtos.</td></tr>'}
     </tbody></table></div>
     ${gerais.length?`<p class="small">${gerais.map(a=>`${new Date(a.criado_em).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})} · ${esc(a.observacao||a.acao)}`).join("<br>")}</p>`:""}`,
     [...(ehDev()?[{t:"🗑 Excluir pedido",c:"warn",f:()=>excluirPedidoHist(p,l)}]:[]),
@@ -1233,12 +1253,17 @@ function formLista(l,setorId){
   const prox=Math.max(0,...LISTAS.filter(x=>x.setor_id===st.id).map(x=>x.ordem))+1;
   modal(l?"Editar lista":"Nova lista · "+st.nome,`<label class="f" for="flNome">Nome da lista</label><input id="flNome" maxlength="60" value="${esc(l?.nome||"")}" placeholder="Ex.: Pedido Morango">
     <label class="f" for="flOrdem" style="margin-top:10px">Posição na tela (1 = primeira)</label><input id="flOrdem" inputmode="numeric" value="${l?.ordem??prox}">
+    ${l?`<label class="f" for="flSetor" style="margin-top:10px">Setor</label><select id="flSetor">${SETORES.map(x=>`<option value="${esc(x.id)}" ${x.id===l.setor_id?"selected":""}>${esc(x.nome)}</option>`).join("")}</select>
+    <p class="small" style="margin:4px 0 0">Mudar o setor leva junto os produtos e os pedidos antigos desta lista.</p>`:""}
     <label class="switch" style="margin-top:6px"><input type="checkbox" id="flData" ${l?.exige_previsao?"checked":""}> Pedir a data de chegada (como nas Uvas)</label>
     ${l?"":'<p class="small">Depois de criar, adicione os produtos em “Produtos”.</p>'}`,
     [{t:"Cancelar"},{t:"Salvar",c:"pri",valida:()=>{if(!$("flNome").value.trim()){toast("Informe o nome da lista.");return false}},
       f:async()=>{const v={nome:$("flNome").value.trim(),ordem:parseInt($("flOrdem").value)||prox,exige_previsao:$("flData").checked};
         const r=l?await db.from("listas").update({...v,atualizado_em:new Date().toISOString()}).eq("codigo",l.codigo):await db.from("listas").insert({...v,codigo:codigoLista(v.nome),setor_id:st.id,ativo:true});
-        if(r.error)throw r.error;await recarregarListas();toast(l?"Lista atualizada.":"Lista criada. Agora adicione os produtos.");rListas()}}]);
+        if(r.error)throw r.error;
+        const novoSetor=l&&$("flSetor")?.value;let movida="";
+        if(novoSetor&&novoSetor!==l.setor_id){const m=await db.rpc("bdc_dev_mover_lista",{p_codigo:l.codigo,p_setor_id:novoSetor});if(m.error)throw m.error;movida=SETORES.find(x=>x.id===novoSetor)?.nome||""}
+        await recarregarListas();await recarregarCatalogo();toast(movida?`Lista movida para ${movida}, com os produtos e pedidos antigos.`:l?"Lista atualizada.":"Lista criada. Agora adicione os produtos.");rListas()}}]);
 }
 $("dlConteudo").addEventListener("click",async e=>{
   const nl=e.target.closest("[data-nl]");if(nl)return formLista(null,nl.dataset.nl);
@@ -1290,13 +1315,13 @@ $("dReativar").onclick=()=>{
 };
 async function carregarProdutosDev(){
   $("pdTipo").innerHTML=opcoesListas(Dv.filtro??"",true);
-  const {data,error}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo").order("tipo").order("descricao");
+  const {data,error}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo,dias_entrega").order("tipo").order("descricao");
   if(error)return toast(msg(error));Dv.produtos=data||[];rProdutosDev();
 }
 function rProdutosDev(){
   const q=$("pdBusca").value.trim().toLowerCase(),t=$("pdTipo").value;Dv.filtro=t;
   const lista=Dv.produtos.filter(p=>(!t||p.tipo===t)&&(!q||(p.codigo+" "+p.descricao+" "+(p.fornecedor_codigo||"")).toLowerCase().includes(q))).sort((a,b)=>a.tipo.localeCompare(b.tipo)||ordemProd(a,b));
-  $("pdTab").tBodies[0].innerHTML=lista.map(p=>`<tr><td><b>${esc(p.descricao)}</b><div class="small">${p.fornecedor_codigo?"Forn. "+esc(p.fornecedor_codigo)+" · ":""}${esc(p.codigo)}</div></td><td>${esc(SETORES.find(x=>x.id===listaDe(p.tipo)?.setor_id)?.nome||"")} · ${esc(NOME_T(p.tipo))}</td><td>${esc(un(p.gramatura))}</td><td><span class="pill ${p.ativo?"s-finalizado":"s-pendente"}">${p.ativo?"ativo":"inativo"}</span></td>
+  $("pdTab").tBodies[0].innerHTML=lista.map(p=>`<tr><td><b>${esc(p.descricao)}</b><div class="small">${p.fornecedor_codigo?"Forn. "+esc(p.fornecedor_codigo)+" · ":""}${esc(p.codigo)}${temDias(p)?" · 📅 "+p.dias_entrega.map(nomeDia).join(", "):""}</div></td><td>${esc(SETORES.find(x=>x.id===listaDe(p.tipo)?.setor_id)?.nome||"")} · ${esc(NOME_T(p.tipo))}</td><td>${esc(un(p.gramatura))}</td><td><span class="pill ${p.ativo?"s-finalizado":"s-pendente"}">${p.ativo?"ativo":"inativo"}</span></td>
     <td class="num"><button class="btn" data-ed="${p.id}">Editar</button> <button class="btn" data-at="${p.id}">${p.ativo?"Desativar":"Ativar"}</button></td></tr>`).join("")||'<tr><td colspan="5" class="small">Nenhum produto.</td></tr>';
 }
 $("pdBusca").oninput=rProdutosDev;$("pdTipo").onchange=rProdutosDev;
@@ -1305,13 +1330,16 @@ function formProduto(p){
     <label class="f" for="fpCod" style="margin-top:10px">Código do produto</label><input id="fpCod" value="${esc(p?.codigo||"")}">
     <label class="f" for="fpDesc" style="margin-top:10px">Descrição</label><input id="fpDesc" value="${esc(p?.descricao||"")}">
     <label class="f" for="fpGr" style="margin-top:10px">Unidade</label><input id="fpGr" list="fpGrL" value="${esc(p?.gramatura||"QUILOGRAMA")}"><datalist id="fpGrL"><option value="QUILOGRAMA"><option value="UNIDADE"><option value="CX"><option value="FD"><option value="PCT"><option value="LATA"><option value="500G"><option value="250G"></datalist>
+    <label class="f" style="margin-top:10px">Dias de entrega que a loja pode escolher (opcional)</label>
+    <div class="dias dev" id="fpDias">${DIAS.map(([d,n])=>`<label><input type="checkbox" value="${d}" ${(p?.dias_entrega||[]).includes(d)?"checked":""}> ${n}</label>`).join("")}</div>
+    <p class="small" style="margin:4px 0 0">Se marcar algum dia, a loja é obrigada a escolher um deles ao pedir este produto.</p>
     <label class="f" for="fpTipo" style="margin-top:10px">Lista</label><select id="fpTipo">${opcoesListas(p?.tipo||Dv.filtro||TIPOS_SETOR()[0])}</select>`,
     [{t:"Cancelar"},{t:"Salvar",c:"pri",valida:()=>{if(!$("fpCod").value.trim()||!$("fpDesc").value.trim()||!$("fpGr").value.trim()){toast("Preencha código, descrição e unidade.");return false}},
-      f:async()=>{const v={codigo:$("fpCod").value.trim(),descricao:$("fpDesc").value.trim().toUpperCase(),gramatura:$("fpGr").value.trim().toUpperCase(),tipo:$("fpTipo").value,fornecedor_codigo:$("fpForn").value.trim()||null};
+      f:async()=>{const v={codigo:$("fpCod").value.trim(),descricao:$("fpDesc").value.trim().toUpperCase(),gramatura:$("fpGr").value.trim().toUpperCase(),tipo:$("fpTipo").value,fornecedor_codigo:$("fpForn").value.trim()||null,dias_entrega:(()=>{const d=[...document.querySelectorAll("#fpDias input:checked")].map(x=>x.value);return d.length?d:null})()};
         const r=p?await db.from("produtos").update(v).eq("id",p.id):await db.from("produtos").insert({...v,ativo:true,setor_id:listaDe(v.tipo)?.setor_id});
         if(r.error)throw r.error;toast("Produto salvo.");await recarregarCatalogo();carregarProdutosDev()}}]);
 }
-async function recarregarCatalogo(){const {data}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo").eq("ativo",true).order("descricao");if(data)agruparProdutos(data)}
+async function recarregarCatalogo(){const {data}=await db.from("produtos").select("id,codigo,descricao,gramatura,tipo,ativo,fornecedor_codigo,dias_entrega").eq("ativo",true).order("descricao");if(data)agruparProdutos(data)}
 $("pdNovo").onclick=()=>formProduto(null);
 /* colar da planilha: colunas Fornecedor | Código | Descrição | Unidade (A até D) */
 function lerPlanilha(txt){
