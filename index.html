@@ -1301,7 +1301,8 @@ function formLista(l,setorId){
     <label class="switch" style="margin-top:6px"><input type="checkbox" id="flEst" ${(l?l.pede_estoque:LISTAS.some(x=>x.setor_id===st.id&&x.pede_estoque))?"checked":""}> Pedir o estoque de cada produto (coluna Estoque ao lado do Pedido)</label>
     ${l?"":'<p class="small">Depois de criar, adicione os produtos em “Produtos”.</p>'}`,
     [{t:"Cancelar"},{t:"Salvar",c:"pri",valida:()=>{if(!$("flNome").value.trim()){toast("Informe o nome da lista.");return false}},
-      f:async()=>{const v={nome:$("flNome").value.trim(),ordem:parseInt($("flOrdem").value)||prox,exige_previsao:$("flData").checked,...(LISTAS.some(x=>"pede_estoque" in x)?{pede_estoque:$("flEst").checked}:{})};
+      f:async()=>{if(!LISTAS.some(x=>"pede_estoque" in x)&&$("flEst").checked)throw new Error("O banco ainda não tem a coluna de estoque (rode a migração v13). A opção de estoque não foi salva.");
+        const v={nome:$("flNome").value.trim(),ordem:parseInt($("flOrdem").value)||prox,exige_previsao:$("flData").checked,...(LISTAS.some(x=>"pede_estoque" in x)?{pede_estoque:$("flEst").checked}:{})};
         const r=l?await db.from("listas").update({...v,atualizado_em:new Date().toISOString()}).eq("codigo",l.codigo):await db.from("listas").insert({...v,codigo:codigoLista(v.nome),setor_id:st.id,ativo:true});
         if(r.error)throw r.error;
         const novoSetor=l&&$("flSetor")?.value;let movida="";
